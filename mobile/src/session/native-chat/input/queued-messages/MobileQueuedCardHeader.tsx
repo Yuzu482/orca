@@ -1,8 +1,9 @@
 import { useContext, type ComponentProps, type ReactNode } from 'react'
 import { Pressable, Text, View } from 'react-native'
-import { ChevronDown, ChevronUp, Send } from 'lucide-react-native'
+import { ChevronDown, ChevronUp, CircleStop, CornerDownRight, Send } from 'lucide-react-native'
 import { useMobileTranslation } from '../../../../i18n/use-mobile-translation'
-import { pressedStyle, spacing } from '../../../../theme/mobile-theme'
+import { pressedStyle } from '../../../../theme/mobile-theme'
+import type { QueueBatchMode } from '../../../../../../src/shared/agent-session/view/structured-agent-session-queue-batch'
 import { MobilePendingButton } from '../../../../components/controls/MobilePendingButton'
 import { useThemedStyles } from '../../../../theme/themed-styles'
 import { useLargeSystemText } from '../../../../theme/use-large-system-text'
@@ -33,8 +34,13 @@ export function MobileQueuedCardHeader({
   actions: ReactNode
   sendAll?: Pick<
     ComponentProps<typeof MobilePendingButton>,
-    'style' | 'pending' | 'disabled' | 'onPress' | 'accessibilityHint'
-  >
+    'style' | 'pending' | 'disabled' | 'onPress'
+  > & {
+    /** Absent reads as Send all. */
+    mode?: QueueBatchMode
+    /** Why Send all is unavailable, shown under the header. */
+    reason?: string
+  }
   onToggle: () => void
 }): React.JSX.Element {
   const styles = useThemedStyles(queuedMessageStylesSheet)
@@ -43,24 +49,56 @@ export function MobileQueuedCardHeader({
   const largeText = useLargeSystemText()
   const abovePrompt = useContext(MobileNativeChatQueueAbovePromptContext)
   // Above a prompt card, keep the header to one line by omitting a blocked Send all and its reason.
-  const shownSendAll = abovePrompt && sendAll?.accessibilityHint ? undefined : sendAll
-  const controls = shownSendAll ? (
-    <>
-      <MobilePendingButton
-        {...shownSendAll}
-        label={t('chat.queuedMessages.sendAll', 'Send all')}
-        icon={paused && <Send size={12} color={colors.textPrimary} strokeWidth={2} />}
-        labelStyle={styles.actionLabel}
-        spinnerColor={colors.textPrimary}
-      />
-      {actions}
-    </>
-  ) : (
-    actions
-  )
+  const shownSendAll = abovePrompt && sendAll?.reason ? undefined : sendAll
+  const reason = shownSendAll?.reason
+  const mode = shownSendAll?.mode ?? 'send'
+  const iconProps = { size: 12, color: colors.textPrimary, strokeWidth: 2 }
+  // While the agent works, Send all names what it does to the running reply, as each row's Send now.
+  const sendAllButton = shownSendAll ? (
+    <MobilePendingButton
+      style={shownSendAll.style}
+      pending={shownSendAll.pending}
+      disabled={shownSendAll.disabled}
+      onPress={shownSendAll.onPress}
+      label={
+        mode === 'steer'
+          ? t('chat.queuedMessages.steerAll', 'Steer all')
+          : mode === 'interrupt'
+            ? t('chat.queuedMessages.interruptAll', 'Interrupt & send all')
+            : t('chat.queuedMessages.sendAll', 'Send all')
+      }
+      accessibilityHint={
+        reason ??
+        (mode === 'steer'
+          ? t('chat.queuedMessages.steerAllHint', 'Adds the queued messages to the current reply.')
+          : mode === 'interrupt'
+            ? t(
+                'chat.queuedMessages.interruptAllHint',
+                'Stops the current reply and sends the queued messages.'
+              )
+            : undefined)
+      }
+      icon={
+        mode === 'steer' ? (
+          <CornerDownRight {...iconProps} />
+        ) : mode === 'interrupt' ? (
+          <CircleStop {...iconProps} />
+        ) : (
+          paused && <Send {...iconProps} />
+        )
+      }
+      labelStyle={styles.actionLabel}
+      spinnerColor={colors.textPrimary}
+    />
+  ) : null
+  const controls =
+    sendAllButton || actions ? (
+      <>
+        {sendAllButton}
+        {actions}
+      </>
+    ) : null
   const stateStyle = [styles.headerLabel, paused && styles.headerLabelPaused, { flexShrink: 1 }]
-  const reasonStyle = [styles.headerLabel, { paddingHorizontal: spacing.md }]
-  const reason = shownSendAll?.accessibilityHint
   const state = paused
     ? t('chat.queuedMessages.pausedState', 'Paused')
     : t('chat.queuedMessages.queuedState', 'Queued')
@@ -79,29 +117,32 @@ export function MobileQueuedCardHeader({
     <>
       <View testID="queued-header" style={[styles.header, paused && styles.headerPaused]}>
         {/* A polite region, as the app's other notices: React Native has no status role. */}
-        <Pressable
-          testID="queued-fold-toggle"
-          disabled={!foldable}
-          accessibilityRole={foldable ? 'button' : undefined}
-          accessibilityLabel={summary}
-          accessibilityState={foldable ? { expanded: open } : undefined}
-          // react-native-web maps aria-expanded but not accessibilityState.expanded.
-          aria-expanded={foldable ? open : undefined}
-          accessibilityLiveRegion="polite"
-          style={({ pressed }) => [styles.headerFold, pressed && foldable && pressedStyle]}
-          onPress={onToggle}
-        >
-          <Text numberOfLines={1} style={stateStyle}>
-            {state}
-          </Text>
-          {count > 0 ? (
-            <>
-              <Text style={styles.headerCount}>·</Text>
-              <Text style={styles.headerCount}>{count}</Text>
-            </>
-          ) : null}
-        </Pressable>
-        {largeText ? null : controls}
+        {/* Too narrow for both, the actions wrap under the title rather than clip it. */}
+        <View style={styles.headerWrap}>
+          <Pressable
+            testID="queued-fold-toggle"
+            disabled={!foldable}
+            accessibilityRole={foldable ? 'button' : undefined}
+            accessibilityLabel={summary}
+            accessibilityState={foldable ? { expanded: open } : undefined}
+            // react-native-web maps aria-expanded but not accessibilityState.expanded.
+            aria-expanded={foldable ? open : undefined}
+            accessibilityLiveRegion="polite"
+            style={({ pressed }) => [styles.headerFold, pressed && foldable && pressedStyle]}
+            onPress={onToggle}
+          >
+            <Text numberOfLines={1} style={stateStyle}>
+              {state}
+            </Text>
+            {count > 0 ? (
+              <>
+                <Text style={styles.headerCount}>·</Text>
+                <Text style={styles.headerCount}>{count}</Text>
+              </>
+            ) : null}
+          </Pressable>
+          {largeText || !controls ? null : <View style={styles.headerControls}>{controls}</View>}
+        </View>
         {foldable ? (
           // The label is the fold's one accessible control; this is its larger target.
           <Pressable
@@ -125,7 +166,10 @@ export function MobileQueuedCardHeader({
         <View style={[styles.headerActionsLine, paused && styles.headerPaused]}>{controls}</View>
       ) : null}
       {reason && (
-        <Text style={reasonStyle} accessibilityLiveRegion="polite">
+        <Text
+          style={[styles.headerNotice, !open && styles.headerNoticeFolded]}
+          accessibilityLiveRegion="polite"
+        >
           {reason}
         </Text>
       )}

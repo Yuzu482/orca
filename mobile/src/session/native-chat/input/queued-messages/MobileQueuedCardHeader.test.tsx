@@ -58,7 +58,8 @@ it.each([false, true])('keeps paused queue actions together with large text %s',
     expect(actions.map((button) => button.textContent)).toEqual(['Send all', 'Resume', ''])
     expect(actions[0]?.getAttribute('aria-disabled')).toBe('true')
     expect(actions[2]?.getAttribute('aria-label')).toBe('Delete all')
-    expect(chevron?.previousElementSibling).toBe(largeText ? header.firstElementChild : actions[2])
+    expect(chevron?.previousElementSibling).toBe(header.firstElementChild)
+    expect(header.firstElementChild?.contains(actions[2]!)).toBe(!largeText)
     expect(actionRow.nextElementSibling?.textContent).toBe(
       'A queued message is held and must be sent on its own.'
     )

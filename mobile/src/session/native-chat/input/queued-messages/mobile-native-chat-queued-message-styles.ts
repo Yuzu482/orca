@@ -68,13 +68,27 @@ export const queuedMessageStylesSheet = themedStyleSheet((colors) => ({
     borderBottomRightRadius: QUEUE_BOX_RADIUS,
     borderBottomWidth: StyleSheet.hairlineWidth
   },
+  // The chevron keeps the first line's column when the actions wrap below.
   header: {
     minHeight: QUEUE_HEADER_HEIGHT,
     flexDirection: 'row',
+    alignItems: 'flex-start'
+  },
+  headerWrap: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center'
   },
+  headerControls: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginLeft: 'auto'
+  },
   headerFold: {
-    flex: 1,
+    flexGrow: 1,
+    flexShrink: 1,
     minWidth: 0,
     minHeight: QUEUE_HEADER_HEIGHT,
     flexDirection: 'row',
@@ -113,6 +127,18 @@ export const queuedMessageStylesSheet = themedStyleSheet((colors) => ({
     fontWeight: '600',
     paddingVertical: spacing.sm,
     flexShrink: 0
+  },
+  // Regular weight under the header, tight to the first row; a folded card keeps a little air below.
+  headerNotice: {
+    color: colors.textMuted,
+    fontSize: typography.metaSize,
+    lineHeight: META_LINE_HEIGHT,
+    paddingHorizontal: spacing.md,
+    paddingTop: 0,
+    paddingBottom: 0
+  },
+  headerNoticeFolded: {
+    paddingBottom: spacing.xs
   },
   headerLabelPaused: {
     color: colors.textPrimary,

@@ -104,3 +104,103 @@ it('sends the paused online queue using host capability, membership and one retr
   expect(sent[1]).toEqual(sent[0])
   expect(controls?.cards.map(({ messageId }) => messageId)).toEqual(['first', 'second'])
 })
+
+it('joins the running turn only on a live host, as steer or interrupt, without re-walking unchanged cards', async () => {
+  const text = (messageId: string) => ({
+    kind: 'message' as const,
+    role: 'user' as const,
+    blocks: [{ type: 'text' as const, text: messageId }]
+  })
+  const messages: AgentSessionQueuedMessage[] = ['first', 'second'].map((messageId, position) => ({
+    messageId,
+    position,
+    state: 'waiting',
+    body: text(messageId),
+    ...(position === 0 ? { batchRevision: 'rev' } : {})
+  }))
+  const withImage: AgentSessionQueuedMessage[] = [
+    { ...messages[0]!, batchRevision: 'rev-image' },
+    {
+      ...messages[1]!,
+      body: {
+        ...text('second'),
+        blocks: [...text('second').blocks, { type: 'image-ref', path: 'a.png' }]
+      }
+    }
+  ]
+  const sent: unknown[] = []
+  const live = structuredAgentSessionHostSupport([
+    'agent-session.queue-batch.v1',
+    'agent-session.queue-batch-live.v1'
+  ])
+  expect(live.queueBatchLive).toBe(true)
+  const args: Args = {
+    sessionKey: 'paired-chat',
+    sessionId: 'chat',
+    client: null,
+    chatActive: true,
+    enabled: true,
+    editCapable: false,
+    transcriptShown: false,
+    queueCurrent: true,
+    queuedMessages: messages,
+    queuePause: null,
+    submissions: [],
+    appendComposerText: undefined,
+    onSendError: () => {},
+    batchCapable: true,
+    batchLiveCapable: live.queueBatchLive,
+    batchWorking: true,
+    agentWorking: true,
+    chatAgent: 'claude',
+    mutate: async (_method, _fingerprint, fields) => {
+      sent.push(fields.batch)
+      return { status: 'rejected' }
+    }
+  }
+  // Each streamed render hands over a fresh turn object for the same running turn.
+  const turn = (fields: Partial<NonNullable<Args['batchTurn']>> = {}) => ({
+    turnId: 'turn-7',
+    queueSendsNext: false,
+    sending: false,
+    ...fields
+  })
+  const batch = (liveTurnId?: string) => ({
+    ...(liveTurnId ? { liveTurnId } : {}),
+    revision: 'rev',
+    messageIds: ['first', 'second']
+  })
+
+  const steer = (await show({ ...args, batchTurn: turn() })).sendAll!
+  expect([steer.block, steer.mode, steer.busy]).toEqual([undefined, 'steer', false])
+  for (let update = 0; update < 20; update += 1) {
+    expect((await show({ ...args, batchTurn: turn() })).sendAll?.send).toBe(steer.send)
+  }
+  await steer.send()
+  expect(sent.at(-1)).toEqual(batch('turn-7'))
+
+  const interrupt = (await show({ ...args, batchTurn: turn({ steering: 'queue' }) })).sendAll!
+  expect(interrupt.mode).toBe('interrupt')
+  await interrupt.send()
+  expect(sent.at(-1)).toEqual(batch('turn-7'))
+
+  // Hermes steers plain text with its command; an image in the second card interrupts instead.
+  const hermes = { ...args, chatAgent: 'hermes', batchTurn: turn() }
+  expect((await show(hermes)).sendAll?.mode).toBe('steer')
+  expect((await show({ ...hermes, queuedMessages: withImage })).sendAll?.mode).toBe('interrupt')
+
+  // This phone's own send is out: disabled, with no wait reason.
+  const sending = (await show({ ...args, batchTurn: turn({ sending: true }) })).sendAll!
+  expect([sending.block, sending.busy]).toEqual([undefined, true])
+
+  // The queue about to drain itself, or an older host, still waits for the agent.
+  expect((await show({ ...args, batchTurn: turn({ queueSendsNext: true }) })).sendAll?.block).toBe(
+    'working'
+  )
+  const older = { ...args, batchLiveCapable: false, batchTurn: turn() }
+  expect((await show(older)).sendAll?.block).toBe('working')
+  const idle = (await show({ ...older, batchWorking: false, agentWorking: false })).sendAll!
+  expect(idle.mode).toBe('send')
+  await idle.send()
+  expect(sent.at(-1)).toEqual(batch())
+})

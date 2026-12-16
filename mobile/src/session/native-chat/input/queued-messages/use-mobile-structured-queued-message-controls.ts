@@ -29,16 +29,14 @@ import {
 } from './mobile-structured-queued-message-cards'
 import {
   useMobileQueuedBatch,
+  type MobileQueuedBatchTurn,
   type MobileStructuredAgentMutate
 } from '../../agent-session/use-mobile-structured-agent-mutation'
 import type { RpcClient } from '../../../../transport/rpc/rpc-client-contract'
 import { useMobileStructuredQueuedEdit } from './use-mobile-structured-queued-edit'
 import { useMobileWaitingAgentMailArrivalAnnouncement } from '../../transcript/agent-messages/use-mobile-waiting-agent-mail-arrival-announcement'
 import type { MobileQueuedMessageInlineEditor } from './mobile-queued-message-edit-draft'
-import {
-  createQueueBatchCardSource,
-  type QueueBatchControl
-} from '../../../../../../src/shared/agent-session/view/structured-agent-session-queue-batch'
+import { createQueueBatchCardSource } from '../../../../../../src/shared/agent-session/view/structured-agent-session-queue-batch'
 
 const CLEAR_DELETE_CONCURRENCY = 8
 
@@ -49,7 +47,7 @@ export type MobileStructuredQueuedMessageControls = {
   /** Every message the host holds, other agents' waiting mail included, in queue order. */
   cards: MobileQueuedMessageCard[]
   send: (messageId: string) => Promise<boolean>
-  sendAll?: QueueBatchControl
+  sendAll?: ReturnType<typeof useMobileQueuedBatch>
   delete: (messageId: string) => Promise<boolean>
   clear: (messageIds: string[]) => Promise<boolean>
   /** What Delete all deletes and holds: every message the host holds, waiting agent mail included. */
@@ -86,7 +84,10 @@ export function useMobileStructuredQueuedMessageControls(args: {
   /** The queue is the host's current one, not a saved or reloading copy. */
   queueCurrent: boolean
   batchCapable?: boolean
+  batchLiveCapable?: boolean
+  /** A turn runs or the queue is about to send its next card. */
   batchWorking?: boolean
+  batchTurn?: MobileQueuedBatchTurn
   batchPromptOpen?: boolean
   batchStopping?: boolean
   queuedMessages: readonly AgentSessionQueuedMessage[] | null

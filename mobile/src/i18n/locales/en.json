@@ -4005,6 +4005,10 @@
     "queuedMessages": {
       "deleteAll": "Delete all",
       "sendAll": "Send all",
+      "steerAll": "Steer all",
+      "steerAllHint": "Adds the queued messages to the current reply.",
+      "interruptAll": "Interrupt & send all",
+      "interruptAllHint": "Stops the current reply and sends the queued messages.",
       "resumeSending": "Resume sending the queued messages",
       "resume": "Resume",
       "pausedState": "Paused",

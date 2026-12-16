@@ -11,9 +11,10 @@ import { useMobileTranslation } from '../../../i18n/use-mobile-translation'
 import type { QueuedMessageCard } from '../../../../../src/shared/agent-session/view/structured-agent-session-queued-cards'
 import {
   QUEUE_BATCH_METHOD,
+  createQueueBatchOffer,
   queueBatchAttempt,
   queueBatchClientBlock,
-  queueBatchOffer,
+  queueBatchLive,
   type QueueBatchAttempt,
   type QueueBatchControl
 } from '../../../../../src/shared/agent-session/view/structured-agent-session-queue-batch'
@@ -82,6 +83,18 @@ export function useMobileStructuredAgentMutate(args: {
   )
 }
 
+/** `busy`: another send is out, so the button is disabled without a reason to show. */
+export type MobileQueueBatchControl = QueueBatchControl & { busy?: boolean }
+
+/** The running turn Send all may join on a host that takes it. */
+export type MobileQueuedBatchTurn = {
+  turnId: string | null
+  queueSendsNext: boolean
+  steering?: string
+  /** This phone's own send is still out. */
+  sending: boolean
+}
+
 export function useMobileQueuedBatch(
   args: Parameters<typeof useMobileStructuredQueuedMessageControls>[0],
   {
@@ -95,21 +108,27 @@ export function useMobileQueuedBatch(
     cards: readonly QueuedMessageCard[]
     resolved: (accepted: boolean) => boolean
   }
-): QueueBatchControl | undefined {
+): MobileQueueBatchControl | undefined {
   const { queuedMessages, sessionKey, mutate, onSendError } = args
   const t = useMobileTranslation()
+  const turn = args.batchTurn
+  // Steering set to queue means a running turn takes a message only by being interrupted.
+  const live = queueBatchLive(
+    args.batchLiveCapable === true,
+    turn?.turnId,
+    turn?.queueSendsNext === true,
+    turn?.steering === 'queue'
+  )
   const batchBlock = queueBatchClientBlock({
     stopping: args.batchStopping,
     prompt: args.batchPromptOpen,
     editing,
-    working: args.batchWorking,
+    working: args.batchWorking === true && !live,
     unavailable: !current
   })
   const batchShown = args.batchCapable === true && cards.length >= 2
-  const batchOffer = useMemo(
-    () => (batchShown ? queueBatchOffer(queuedMessages, cards, batchBlock) : undefined),
-    [batchShown, queuedMessages, cards, batchBlock]
-  )
+  const offer = useMemo(() => createQueueBatchOffer(), [])
+  const batchOffer = batchShown ? offer(queuedMessages, cards, batchBlock, live) : undefined
   const attemptRef = useRef<{ sessionKey: string; attempt: QueueBatchAttempt } | null>(null)
   const sendAll = useCallback(async (): Promise<boolean> => {
     const batch = batchOffer?.batch
@@ -137,5 +156,12 @@ export function useMobileQueuedBatch(
     }
     return resolved(result.status === 'accepted')
   }, [batchOffer, mutate, onSendError, resolved, sessionKey, t])
-  return batchOffer ? { block: batchOffer.block, send: sendAll } : undefined
+  return batchOffer
+    ? {
+        block: batchOffer.block,
+        mode: batchOffer.mode,
+        busy: turn?.sending === true,
+        send: sendAll
+      }
+    : undefined
 }

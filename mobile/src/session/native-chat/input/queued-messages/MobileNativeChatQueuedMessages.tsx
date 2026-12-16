@@ -22,7 +22,7 @@ import {
   queueBatchBlockText,
   type AgentSessionQueuePause
 } from '../../../../../../src/shared/agent-session/requests/agent-session-queued-message-wire'
-import type { QueueBatchControl } from '../../../../../../src/shared/agent-session/view/structured-agent-session-queue-batch'
+import type { MobileQueueBatchControl } from '../../agent-session/use-mobile-structured-agent-mutation'
 import type { MobileQueuedMessageEdit } from './use-mobile-structured-queued-message-controls'
 import type { MobileQueuedMessageInlineEditor } from './mobile-queued-message-edit-draft'
 import { MobileQueuedMessageCardRow } from './MobileQueuedMessageCardRow'
@@ -73,7 +73,7 @@ export type MobileNativeChatQueuedMessagesProps = {
   actions?: MobileQueuedCardActions
   cards?: MobileQueuedMessageCard[]
   onSend?: (messageId: string) => Promise<boolean>
-  sendAll?: QueueBatchControl
+  sendAll?: MobileQueueBatchControl
   onDelete?: (messageId: string) => Promise<boolean>
   onClearAll?: (messageIds: string[]) => Promise<boolean>
   /** What Delete all deletes and holds, waiting agent mail included; the cards when omitted. */
@@ -308,9 +308,10 @@ export function MobileNativeChatQueuedMessages({
           sendAll={
             sendAll && {
               style: pause ? pausedActionStyle : styles.headerAction,
-              accessibilityHint: actionReason,
+              mode: sendAll.mode,
+              reason: actionReason,
               pending: sendingAll,
-              disabled: Boolean(actionReason) || busyIds.size > 0,
+              disabled: Boolean(actionReason) || busyIds.size > 0 || sendAll.busy === true,
               onPress: () => void run(QUEUE_KEY, sendAll.send, [MOVE_KEY, ...messageIds], 'sendAll')
             }
           }
