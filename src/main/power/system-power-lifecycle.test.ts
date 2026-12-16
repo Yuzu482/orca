@@ -6,6 +6,7 @@ import {
   onSystemResume,
   publishSystemResume,
   publishSystemSuspend,
+  SYSTEM_SUSPEND_HEARTBEAT_MS,
   SYSTEM_SUSPEND_LOST_RESUME_MS
 } from './system-power-lifecycle'
 import { registerSystemResumeBroadcast } from './system-resume-broadcast'
@@ -56,7 +57,7 @@ describe('onSystemResume', () => {
     expect(calls).toEqual(['first', 'throws', 'third', 'throws', 'third'])
   })
 
-  it('self-heals a missed resume after LOST_RESUME_MS of uninterrupted running but stays suspended across DarkWake sleep gaps', () => {
+  it('self-heals a missed resume via the heartbeat alone after LOST_RESUME_MS of uninterrupted running, staying suspended across DarkWake sleep gaps', () => {
     vi.useFakeTimers({ now: 1_700_000_000_000 })
     let resumed = 0
     cleanups.push(onSystemResume(() => resumed++))
@@ -69,19 +70,17 @@ describe('onSystemResume', () => {
     for (let i = 0; i < 3; i++) {
       vi.setSystemTime(Date.now() + 15 * 60_000)
       vi.advanceTimersByTime(5_000)
-      expect(isBackgroundRefreshSuspended()).toBe(true)
       expect(resumed).toBe(0)
     }
 
-    // Now the machine wakes for real, but OS drops the resume event: uninterrupted ticks hit LOST_RESUME_MS.
-    vi.advanceTimersByTime(SYSTEM_SUSPEND_LOST_RESUME_MS - 1_000)
-    expect(isBackgroundRefreshSuspended()).toBe(true)
+    // Do not call any getter while advancing: proves the 20s heartbeat alone heals after LOST_RESUME_MS.
+    vi.advanceTimersByTime(SYSTEM_SUSPEND_LOST_RESUME_MS)
     expect(resumed).toBe(0)
 
-    vi.advanceTimersByTime(2_000)
+    vi.advanceTimersByTime(SYSTEM_SUSPEND_HEARTBEAT_MS)
+    expect(resumed).toBe(1)
     expect(isBackgroundRefreshSuspended()).toBe(false)
     expect(getSystemPowerState()).toBe('awake')
-    expect(resumed).toBe(1)
   })
 
   it('clears a stuck suspended state on unlock-screen, user-did-become-active, and browser-window-focus without firing when already awake', () => {

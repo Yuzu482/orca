@@ -56,6 +56,7 @@ export class ConnectorPollClient {
   // Why each snapshot this client takes was taken, for its trace.
   private readonly snapshots = new ConnectorClientSnapshots(() => this.options.events)
   private readonly wake: ConnectorWakePolls
+  private readyToHello: Promise<void> | null = null
 
   get cloudFeatures(): ReadonlySet<string> | null {
     return this.features
@@ -107,7 +108,7 @@ export class ConnectorPollClient {
     // A disable disposes the seam; nothing here may outlive it.
     const { signal } = this.stopped
     this.seam.signal.addEventListener('abort', () => this.stop(), { once: true, signal })
-    this.pollBackoff.attachResume(signal, () => (this.respread.cut(), this.wake.resume()))
+    this.pollBackoff.attachResume(signal, () => this.respread.cut())
     // Turn ends that finish before the first hello still reach the outbox; only sending waits for it.
     this.watch()
     void this.run()
@@ -119,7 +120,7 @@ export class ConnectorPollClient {
    */
   sayChanged(): void {
     // Checked once the hello in flight lands: a change during the first one is not left to the next cycle.
-    const say = () => (this.helloRev === null ? null : this.helloIfOwed())
+    const say = () => (this.helloRev === null ? null : this.helloIfOwed(true, false))
     this.saying = this.saying.then(say, say)
     // Waiting out a 409's spread with no hello: the next cycle says it now.
     this.respread.cut()
@@ -152,10 +153,11 @@ export class ConnectorPollClient {
 
   /** Resolves after an accepted hello, a stop, or the setup wait's deadline. */
   helloTaken(): Promise<void> {
+    const ready = () => this.helloRev !== null && this.botsSaid
+    void (this.pollBackoff.paused && !ready() ? this.sayHello(false) : undefined)
     const signal = AbortSignal.any([this.stopped.signal, AbortSignal.timeout(10_000)])
-    const hello = this.until(() => this.helloRev !== null && this.botsSaid, signal)
     return abortSignal
-      .waitForPromiseWithSignal(hello, signal)
+      .waitForPromiseWithSignal(this.until(ready, signal), signal)
       .catch((error: unknown) =>
         abortSignal.isAbortSignalReason(signal, error) ? undefined : Promise.reject(error)
       )
@@ -194,7 +196,6 @@ export class ConnectorPollClient {
   }
 
   private async run(): Promise<void> {
-    await this.options.machine.beforeFirstHello?.()
     while (!this.stopped.signal.aborted) {
       const stop = await this.cycle().catch((error: unknown) => {
         console.error('[connector] poll cycle failed', error)
@@ -276,27 +277,23 @@ export class ConnectorPollClient {
     return pollControl.obeyConnectorPollControl(response.control, this.random, this.stopped.signal)
   }
 
-  private sayHello(): Promise<ConnectorFailure | null> {
-    const say = (): Promise<ConnectorFailure | null> => this.helloIfOwed()
-    // A failed one does not hold up the next.
-    this.saying = this.saying.then(say, say)
-    return this.saying
+  private sayHello(background = true): Promise<ConnectorFailure | null> {
+    const say = () => this.helloIfOwed(true, background)
+    return (this.saying = this.saying.then(say, say))
   }
 
   /** Null once the cloud took what this machine says now; otherwise why not. Each hello gets a fresh watch and snapshot. */
-  private async helloIfOwed(again = true): Promise<ConnectorFailure | null> {
+  private async helloIfOwed(again = true, background = true): Promise<ConnectorFailure | null> {
+    await (this.readyToHello ??= Promise.resolve(this.options.machine.beforeFirstHello?.()))
     await this.eventRequests.waitForRetry()
-    const { machine } = this.options
+    const { machine, events } = this.options
     const said = connectorHelloSaid(machine, this.features)
-    // A hello restarts the numbered events with a snapshot, which also restates anything the caps dropped.
-    if (
-      this.helloRev !== null &&
-      JSON.stringify(said) === this.helloSaid &&
-      !this.options.events.needsSnapshot
-    ) {
+    const saidJson = JSON.stringify(said)
+    if (this.helloRev !== null && saidJson === this.helloSaid && !events.needsSnapshot) {
       return null
     }
-    const sent = await sayConnectorHello(machine, said, this.transport, this.stopped.signal)
+    const { signal } = this.stopped
+    const sent = await sayConnectorHello(machine, said, this.transport, signal, background)
     if (!sent.ok) {
       // A cloud rolled back to one without pages: ask again what it takes.
       this.features = said.paged && sent.status === 404 ? null : this.features
@@ -310,7 +307,7 @@ export class ConnectorPollClient {
     if (this.stopped.signal.aborted) {
       return null
     }
-    this.helloSaid = JSON.stringify(said)
+    this.helloSaid = saidJson
     this.botsSaid = said.bots !== null
     this.features = new Set(answer.features)
     const current = this.helloRev !== null
@@ -325,7 +322,7 @@ export class ConnectorPollClient {
     this.deliveries.resume()
     // The answer's features can change what to say, e.g. bots left out until it said it takes pages.
     const changed = JSON.stringify(connectorHelloSaid(machine, this.features)) !== this.helloSaid
-    return again && changed ? this.helloIfOwed(false) : null
+    return again && changed ? this.helloIfOwed(false, background) : null
   }
 
   private watch(hello?: ConnectorClientHello): void {

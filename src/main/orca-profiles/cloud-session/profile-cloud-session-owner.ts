@@ -14,8 +14,10 @@ import {
   readOrcaCloudSession,
   saveOrcaCloudSession,
   type OrcaCloudSession,
+  type OrcaCloudSessionIdentity,
   type OrcaCloudSessionReadResult
 } from './profile-cloud-session-store'
+import { replacementMatchesAccount } from './profile-cloud-session-identity'
 
 // All session reads/writes pass through this owner; callers request changes instead of replacing state.
 
@@ -30,7 +32,12 @@ type SessionOwnerState = {
   signedOut: boolean
 }
 
-export type CloudSessionTicket = { sequence: number; generation: number; linkVersion: number }
+export type CloudSessionTicket = {
+  sequence: number
+  generation: number
+  linkVersion: number
+  identity?: OrcaCloudSessionIdentity
+}
 
 export type CloudSessionServerReply = {
   cloud?: OrcaProfileCloudSummary
@@ -50,17 +57,6 @@ function ownerOf(profileId: string, userDataPath: string): SessionOwnerState {
   return owner
 }
 
-function isSameOrgAsLink(
-  profileId: string,
-  userDataPath: string,
-  cloud: OrcaProfileCloudSummary
-): boolean {
-  const linked = loadOrCreateProfileIndex(userDataPath).profiles.find(
-    (profile) => profile.id === profileId
-  )?.cloud
-  return (linked?.activeOrgId ?? '') === (cloud.activeOrgId ?? '')
-}
-
 function relink(
   owner: SessionOwnerState,
   profileId: string,
@@ -68,7 +64,11 @@ function relink(
   cloud: OrcaProfileCloudSummary | undefined,
   capabilities: OrcaCloudCapabilities
 ): OrcaProfileListState {
-  const orgChanged = cloud && !isSameOrgAsLink(profileId, userDataPath, cloud)
+  const prevOrg = cloud
+    ? (loadOrCreateProfileIndex(userDataPath).profiles.find((p) => p.id === profileId)?.cloud
+        ?.activeOrgId ?? '')
+    : ''
+  const orgChanged = Boolean(cloud && prevOrg !== (cloud.activeOrgId ?? ''))
   const list = linkOrcaProfileToCloud(profileId, cloud, userDataPath, capabilities)
   if (orgChanged) {
     owner.linkVersion++
@@ -83,16 +83,27 @@ export function readCloudSession(
   if (ownerOf(profileId, userDataPath).signedOut) {
     return { status: 'missing', persistence: 'none' }
   }
-  return readOrcaCloudSession(profileId, userDataPath)
+  const result = readOrcaCloudSession(profileId, userDataPath)
+  if (result.status !== 'found' || result.session.identity) {
+    return result
+  }
+  const linked = loadOrCreateProfileIndex(userDataPath).profiles.find(
+    (p) => p.id === profileId
+  )?.cloud
+  return {
+    ...result,
+    linkedIdentity: linked ? { userId: linked.userId, cloudProfileId: linked.cloudProfileId } : null
+  }
 }
 
-/** Take before requests whose replies mutate the session. */
 export function takeCloudSessionTicket(
   profileId: string,
-  userDataPath: string
+  userDataPath: string,
+  identity?: OrcaCloudSessionIdentity
 ): CloudSessionTicket {
-  const owner = ownerOf(profileId, userDataPath)
-  return { sequence: ++owner.issued, generation: owner.generation, linkVersion: owner.linkVersion }
+  const { issued, generation, linkVersion } = ownerOf(profileId, userDataPath)
+  ownerOf(profileId, userDataPath).issued = issued + 1
+  return { sequence: issued + 1, generation, linkVersion, ...(identity ? { identity } : {}) }
 }
 
 export function sessionFromExchange(exchange: OrcaCloudSessionExchangeResponse): OrcaCloudSession {
@@ -161,11 +172,14 @@ export function signOutRevokedCloudSession(
   failed: OrcaCloudSession
 ): boolean {
   const current = readCloudSession(profileId, userDataPath)
-  if (current.status !== 'found' || current.session.refreshToken !== failed.refreshToken) {
+  if (
+    current.status !== 'found' ||
+    current.diskUnverified ||
+    current.session.refreshToken !== failed.refreshToken
+  ) {
     return false
   }
   try {
-    // Persist the unexpected sign-out event id and flush any pending agent-CLI lock in one index write.
     linkOrcaProfileToCloud(profileId, undefined, userDataPath, undefined, {
       recordUnexpectedSignout: true
     })
@@ -176,8 +190,7 @@ export function signOutRevokedCloudSession(
   return true
 }
 
-/** Save rotated tokens unless signed out/replaced: retaining spent tokens can revoke the family.
- * Apply org metadata only if the link has not moved; persist tokens before the best-effort link. */
+/** Save rotated tokens unless signed out/replaced; persist tokens before the best-effort link. */
 export function commitCloudSessionRotation(
   profileId: string,
   userDataPath: string,
@@ -187,36 +200,40 @@ export function commitCloudSessionRotation(
 ): OrcaCloudSession | null {
   const owner = ownerOf(profileId, userDataPath)
   const current = readCloudSession(profileId, userDataPath)
-  if (
-    owner.generation !== ticket.generation ||
-    current.status !== 'found' ||
-    current.session.refreshToken !== spent.refreshToken
-  ) {
+  if (owner.generation !== ticket.generation) {
     return null
   }
-  const tokens = {
-    accessToken: rotated.accessToken,
-    refreshToken: rotated.refreshToken,
-    expiresAt: rotated.expiresAt,
-    // Replaced on every rotation: an older token's object may no longer be this sign-in's.
-    wakeToken: rotated.wakeToken
+  const unverified =
+    current.status === 'unreadable' ||
+    current.status === 'decrypt-failed' ||
+    (current.status === 'found' && current.diskUnverified === true)
+  const base =
+    current.status === 'found' && current.session.refreshToken === spent.refreshToken
+      ? current.session
+      : unverified
+        ? spent
+        : null
+  if (!base) {
+    return null
   }
+  const { accessToken, refreshToken, expiresAt, wakeToken } = rotated
+  const tokens = { accessToken, refreshToken, expiresAt, wakeToken }
   const linkUnmoved = owner.linkVersion === ticket.linkVersion && ticket.sequence > owner.committed
   const hasPolicyReply = rotated.capabilities !== spent.capabilities
-  const capabilities = hasPolicyReply ? rotated.capabilities : current.session.capabilities
+  const capabilities = hasPolicyReply ? rotated.capabilities : base.capabilities
+  const identity = base.identity ?? {
+    userId: rotated.cloud.userId,
+    cloudProfileId: rotated.cloud.cloudProfileId
+  }
   const next = linkUnmoved
-    ? {
-        ...tokens,
-        organizations: rotated.organizations,
-        capabilities,
-        identity: current.session.identity ?? {
-          userId: rotated.cloud.userId,
-          cloudProfileId: rotated.cloud.cloudProfileId
-        }
-      }
-    : { ...current.session, ...tokens }
-  saveOrcaCloudSession(profileId, userDataPath, next, { spentOnFailure: true })
-  if (linkUnmoved) {
+    ? { ...tokens, organizations: rotated.organizations, capabilities, identity }
+    : { ...base, ...tokens }
+  saveOrcaCloudSession(profileId, userDataPath, next, {
+    spentOnFailure: !unverified,
+    stageOnly: unverified,
+    spentRefreshToken: spent.refreshToken
+  })
+  if (!unverified && linkUnmoved) {
     if (hasPolicyReply) {
       owner.committed = ticket.sequence
     }
@@ -232,10 +249,11 @@ export function commitCloudSessionRotation(
 // Move the org link before requesting so in-flight refreshes cannot restore the old org.
 export function beginCloudSessionRelink(
   profileId: string,
-  userDataPath: string
+  userDataPath: string,
+  identity?: OrcaCloudSessionIdentity
 ): CloudSessionTicket {
   ownerOf(profileId, userDataPath).linkVersion++
-  return takeCloudSessionTicket(profileId, userDataPath)
+  return takeCloudSessionTicket(profileId, userDataPath, identity)
 }
 
 function commitServerReply(
@@ -247,22 +265,40 @@ function commitServerReply(
 ): OrcaProfileListState | null {
   const owner = ownerOf(profileId, userDataPath)
   const current = readCloudSession(profileId, userDataPath)
-  const linkMoved =
-    owner.linkVersion !== ticket.linkVersion &&
-    !(acceptsSameOrg && reply.cloud && isSameOrgAsLink(profileId, userDataPath, reply.cloud))
+  const sameOrg =
+    acceptsSameOrg &&
+    reply.cloud &&
+    (loadOrCreateProfileIndex(userDataPath).profiles.find((p) => p.id === profileId)?.cloud
+      ?.activeOrgId ?? '') === (reply.cloud.activeOrgId ?? '')
+  const linkMoved = owner.linkVersion !== ticket.linkVersion && !sameOrg
   if (
     owner.generation !== ticket.generation ||
     current.status !== 'found' ||
+    current.diskUnverified ||
     linkMoved ||
     ticket.sequence <= owner.committed
   ) {
     return null
   }
+  const mismatch =
+    (ticket.identity &&
+      !replacementMatchesAccount(
+        current.session,
+        ticket.identity,
+        false,
+        current.linkedIdentity
+      )) ||
+    (reply.cloud &&
+      !replacementMatchesAccount(current.session, reply.cloud, false, current.linkedIdentity))
+  if (mismatch) {
+    return null
+  }
+  const identity =
+    current.session.identity ??
+    (reply.cloud && { userId: reply.cloud.userId, cloudProfileId: reply.cloud.cloudProfileId })
   saveOrcaCloudSession(profileId, userDataPath, {
     ...current.session,
-    identity:
-      current.session.identity ??
-      (reply.cloud && { userId: reply.cloud.userId, cloudProfileId: reply.cloud.cloudProfileId }),
+    identity,
     organizations: reply.organizations ?? current.session.organizations,
     capabilities: reply.capabilities
   })
@@ -271,24 +307,20 @@ function commitServerReply(
 }
 
 /** Leave tokens untouched; an already-selected org still counts as committed. */
-export function commitCloudSessionRelink(
+export const commitCloudSessionRelink = (
   profileId: string,
   userDataPath: string,
   ticket: CloudSessionTicket,
   reply: CloudSessionServerReply
-): OrcaProfileListState | null {
-  return commitServerReply(profileId, userDataPath, ticket, reply, true)
-}
+): OrcaProfileListState | null => commitServerReply(profileId, userDataPath, ticket, reply, true)
 
 /** Refuse capability replies if the org link moved after the ticket. */
-export function commitCloudSessionCapabilities(
+export const commitCloudSessionCapabilities = (
   profileId: string,
   userDataPath: string,
   ticket: CloudSessionTicket,
   reply: CloudSessionServerReply
-): OrcaProfileListState | null {
-  return commitServerReply(profileId, userDataPath, ticket, reply, false)
-}
+): OrcaProfileListState | null => commitServerReply(profileId, userDataPath, ticket, reply, false)
 
 export function flushUnsavedCloudSessions(): void {
   flushUnsavedOrcaCloudSessions()

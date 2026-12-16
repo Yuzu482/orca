@@ -55,7 +55,10 @@ export async function refreshCurrentOrcaProfileAuth(
           throw new Error('orca_cloud_identity_changed_during_capability_refresh')
         }
         // Take the ticket after refresh because refreshing may relink the session.
-        ticket = takeCloudSessionTicket(active.profile.id, userDataPath)
+        ticket = takeCloudSessionTicket(active.profile.id, userDataPath, {
+          userId: cloud.userId,
+          cloudProfileId: cloud.cloudProfileId
+        })
         return { session, refresh: await refreshOrcaCloudCapabilities(configState.config, session) }
       }
     )

@@ -1,5 +1,6 @@
 import { agentCliPolicyModeSchema } from '../../../shared/orca-profiles/orca-cloud-team-policy-schema'
 import { getSecretStore, type SecretStore } from '../../../shared/secure-storage/secret-store'
+import { isUnreadableError } from '../../../shared/secure-storage/secure-file'
 import { englishTranslate } from '../../../shared/i18n/english-translate'
 import { getRuntimeDesktopSurface } from '../../runtime/construction/runtime-desktop-surface'
 import { allowsPlaintextOrcaCloudSession } from '../cloud-auth/profile-cloud-auth-config'
@@ -183,5 +184,23 @@ export function decodeStoredOrcaCloudSession(contents: string): OrcaCloudSession
     status: 'decrypt-failed',
     persistence: 'none',
     error: translate('orcaProfiles.session.errors.unsafeFormat', 'Unsafe session format.')
+  }
+}
+
+export function sessionReadErrorResult(error: unknown): OrcaCloudSessionReadResult {
+  const translate = getRuntimeDesktopSurface().translateNotification ?? englishTranslate
+  const unreadable = isUnreadableError(error)
+  return {
+    status: unreadable ? 'unreadable' : 'decrypt-failed',
+    persistence: 'none',
+    error: unreadable
+      ? translate(
+          'orcaProfiles.session.errors.readFailed',
+          'Cannot read the saved Orca account session: the read failed.'
+        )
+      : translate(
+          'orcaProfiles.session.errors.decryptFailed',
+          'Could not decrypt saved Orca account session.'
+        )
   }
 }

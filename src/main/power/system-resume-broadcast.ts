@@ -126,9 +126,7 @@ export function registerSystemResumeBroadcast(
   }
 
   activitySource?.on('browser-window-focus', onActivity)
-  const unsubscribeSelfHeal = onSystemResume(() => {
-    suspendedAt = null
-  })
+  const unsubscribeSelfHeal = onSystemResume(() => (suspendedAt = null))
   resumeSource.on('suspend', onSuspend)
   resumeSource.on('resume', onResume)
   return () => {

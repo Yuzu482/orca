@@ -49,21 +49,20 @@ export function scheduleTeamPolicyRefresh(
     } finally {
       checkTeamPolicyExpiry()
       refreshing = false
-      if (pendingResume && !stopped && !isBackgroundRefreshSuspended()) {
-        pendingResume = false
+      const runNow = pendingResume && !stopped && !isBackgroundRefreshSuspended()
+      pendingResume = false
+      if (runNow) {
         run()
       } else {
-        pendingResume = false
         schedule()
       }
     }
   }
   const run = (): void => {
     timer = undefined
-    if (stopped || isBackgroundRefreshSuspended()) {
-      return
+    if (!stopped && !isBackgroundRefreshSuspended()) {
+      void refresh().catch((error) => console.warn('[orca-account] Team refresh failed:', error))
     }
-    void refresh().catch((error) => console.warn('[orca-account] Team refresh failed:', error))
   }
   const unsubscribe = onTeamCapabilitiesInvalidated(schedule)
   const unsubscribeResume = onSystemResume(() => {
@@ -74,11 +73,8 @@ export function scheduleTeamPolicyRefresh(
       pendingResume = true
       return
     }
-    if (timer) {
-      clearTimeout(timer)
-      timer = undefined
-      scheduledDelay = undefined
-    }
+    clearTimeout(timer)
+    timer = scheduledDelay = undefined
     run()
   })
   schedule()

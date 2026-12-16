@@ -128,15 +128,12 @@ export class RelayAuthCoordinator {
   ensureLive(): void {
     const broker = this.getActiveBroker()
     const alive = Boolean(broker && ((broker.isLive?.() ?? true) || broker.isRecovering?.()))
-    if (
-      this.isBusyReconciling() ||
-      this.retry.pending ||
-      alive ||
-      this.suspendGate.deferIfSuspended()
-    ) {
+    if (this.isBusyReconciling() || this.retry.pending || alive) {
       return
     }
-    this.beginReconcile(false, undefined, true)
+    if (!this.suspendGate.deferIfSuspended()) {
+      this.beginReconcile(false, undefined, true)
+    }
   }
 
   readiness(): RelayReadiness {
@@ -173,9 +170,6 @@ export class RelayAuthCoordinator {
     expectedIdentityKey?: string,
     background = false
   ): Promise<void> {
-    if (this.suspendGate.deferIfSuspended(background)) {
-      return
-    }
     this.activeReconcileEpoch = epoch
     let retryIdentityKey: string | undefined
     try {
@@ -260,18 +254,21 @@ export class RelayAuthCoordinator {
       this.unavailable = { reason: 'control_not_active' }
       this.publish('registered')
     } catch (error) {
-      if (this.isEpochCurrent(epoch) && !this.suspendGate.deferErrorIfSuspended()) {
-        console.warn(
-          '[relay] broker reconcile failed:',
-          error instanceof Error ? error.message : String(error)
-        )
+      const retryAfterMs = relayReadiness.relayRetryFloorMs(error, this.retry.attempts)
+      const hasWaiters = () => this.readinessWaiters.hasWaiters()
+      const deferred =
+        background && !hasWaiters() && this.suspendGate.deferErrorIfSuspended(retryAfterMs)
+      if (this.isEpochCurrent(epoch) && !deferred) {
+        const msg = error instanceof Error ? error.message : String(error)
+        console.warn('[relay] broker reconcile failed:', msg)
         this.unavailable = relayReadiness.relayUnavailableFor(error)
         this.publish('offline')
         if (shouldRetryRelayConnectionError(error)) {
           this.suspendGate.scheduleRetry(
-            relayReadiness.relayRetryFloorMs(error, this.retry.attempts),
+            retryAfterMs,
             () => this.isEpochCurrent(epoch),
-            () => this.beginReconcile(false, retryIdentityKey, true)
+            () => this.beginReconcile(false, retryIdentityKey, !hasWaiters()),
+            hasWaiters
           )
         }
       }

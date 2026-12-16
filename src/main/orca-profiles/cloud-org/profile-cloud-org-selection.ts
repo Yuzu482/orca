@@ -27,7 +27,10 @@ export async function selectCloudOrg(input: {
   if (!cloud || stored.status !== 'found') {
     return null
   }
-  const ticket = beginCloudSessionRelink(profileId, input.userDataPath)
+  const ticket = beginCloudSessionRelink(profileId, input.userDataPath, {
+    userId: cloud.userId,
+    cloudProfileId: cloud.cloudProfileId
+  })
   let selected
   try {
     selected = await selectOrcaCloudOrg(input.config, stored.session, input.orgId)

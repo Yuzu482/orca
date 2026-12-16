@@ -24,13 +24,6 @@ let suspendSampleMonotonicMs = 0
 let suspendSampleWallMs = 0
 let suspendHeartbeat: ReturnType<typeof setTimeout> | null = null
 
-function clearSuspendHeartbeat(): void {
-  if (suspendHeartbeat) {
-    clearTimeout(suspendHeartbeat)
-    suspendHeartbeat = null
-  }
-}
-
 function sampleSuspendHealth(atMs = performance.now(), wallMs = Date.now()): boolean {
   if (state !== 'suspended') {
     return false
@@ -51,7 +44,8 @@ function sampleSuspendHealth(atMs = performance.now(), wallMs = Date.now()): boo
 }
 
 function armSuspendHeartbeat(): void {
-  clearSuspendHeartbeat()
+  clearTimeout(suspendHeartbeat ?? undefined)
+  suspendHeartbeat = null
   if (state !== 'suspended') {
     return
   }
@@ -95,20 +89,11 @@ function notifyListener(listener: SystemPowerLifecycleListener, nextState: Syste
 }
 
 export function getSystemPowerState(): SystemPowerState {
-  sampleSuspendHealth()
   return state
 }
 
 export function isBackgroundRefreshSuspended(): boolean {
-  return sampleSuspendHealth()
-}
-
-export function clearSystemSuspendOnActivity(atMs = performance.now()): boolean {
-  if (state !== 'suspended') {
-    return false
-  }
-  publishSystemResume(atMs)
-  return true
+  return state === 'suspended'
 }
 
 export function subscribeSystemPowerLifecycle(listener: SystemPowerLifecycleListener): () => void {
@@ -140,7 +125,8 @@ export function publishSystemSuspend(atMs = performance.now()): void {
 }
 
 export function publishSystemResume(atMs = performance.now()): void {
-  clearSuspendHeartbeat()
+  clearTimeout(suspendHeartbeat ?? undefined)
+  suspendHeartbeat = null
   suspendRunningSinceMs = null
   state = 'awake'
   generation += 1

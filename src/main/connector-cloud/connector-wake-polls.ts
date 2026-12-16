@@ -47,10 +47,6 @@ export class ConnectorWakePolls {
     this.channel?.recheck()
   }
 
-  resume(): void {
-    this.channel?.resume()
-  }
-
   /**
    * The next poll's holdMs once it is due: undefined to hold as before (no open socket); null with
    * no hello, or when stopped or another hello replaced `helloRev` meanwhile (it polls next cycle).

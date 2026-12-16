@@ -37,6 +37,9 @@ import {
   SLEEP_FIXTURE_USER
 } from './local-stateful-cloud-server.test-fixture'
 
+const EXPIRED_AT = 1_000
+const FUTURE_LEASE_EXPIRES_AT = 4_102_444_800_000
+
 class FakeRelayControlSocket extends EventEmitter {
   readyState = 1
   readonly sent: string[] = []
@@ -57,7 +60,7 @@ class FakeRelayControlSocket extends EventEmitter {
               v: 1,
               generation: 1,
               controlResumeSecret: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
-              leaseExpiresAt: Date.now() + 300_000,
+              leaseExpiresAt: FUTURE_LEASE_EXPIRES_AT,
               activeConnIds: [],
               pendingConns: []
             })
@@ -232,7 +235,7 @@ describe('cloud session sleep/wake refresh invariants (real wiring)', () => {
 
   it('defers all proactive refresh callers while suspended and recovers relay, connector, and team policy with a single coalesced /refresh on wake', async () => {
     const authConfig = server.authConfig()
-    const { profileId } = seedSignedInProfile(userDataPath, Date.now() - 5_000)
+    const { profileId } = seedSignedInProfile(userDataPath, EXPIRED_AT)
     const keypair = {
       publicKey: nacl.box.keyPair().publicKey,
       secretKey: nacl.box.keyPair().secretKey,
@@ -314,6 +317,7 @@ describe('cloud session sleep/wake refresh invariants (real wiring)', () => {
     coordinator.ensureLive()
     coordinator.reconcile(true)
     const mintWhileAsleep = await mint({ background: true })
+    // ast-grep-ignore: test-no-real-time-wait -- confirms zero proactive timers fire during a brief real-clock sleep window
     await new Promise((resolveWait) => setTimeout(resolveWait, 40))
 
     expect(mintWhileAsleep.ok).toBe(false)
@@ -365,7 +369,7 @@ describe('cloud session sleep/wake refresh invariants (real wiring)', () => {
 
   it('keeps user-initiated and on-demand calls ungated while suspended', async () => {
     const authConfig = server.authConfig()
-    seedSignedInProfile(userDataPath, Date.now() - 5_000)
+    seedSignedInProfile(userDataPath, EXPIRED_AT)
     publishSystemSuspend()
 
     const active = ensureActiveOrcaProfile(userDataPath)
@@ -399,11 +403,13 @@ describe('cloud session sleep/wake refresh invariants (real wiring)', () => {
     await vi.waitFor(() => expect(readCount).toBe(1))
   })
 
+  // Exercises the real 10 s AMBIGUOUS_REFRESH_REPLAY_DELAY_MS grace replay against a local HTTP server.
   it('recovers cleanly with zero revocation when a 200 OK refresh response is lost right before sleep', async () => {
     const authConfig = server.authConfig()
+    // ast-grep-ignore: test-no-wall-clock -- server issues real expiresAt compared against live wall clock during HTTP refresh
     let virtualNow = Date.now()
     server.nowMs = () => virtualNow
-    const { profileId } = seedSignedInProfile(userDataPath, virtualNow - 5_000)
+    const { profileId } = seedSignedInProfile(userDataPath, EXPIRED_AT)
     const sessionKey = orcaCloudSessionKey(profileId, userDataPath)
 
     server.dropNextRefreshAfter200 = true
@@ -461,9 +467,10 @@ describe('cloud session sleep/wake refresh invariants (real wiring)', () => {
     ).toBeUndefined()
   }, 20_000)
 
+  // Spawns two real child processes running tsx against a local HTTP server.
   it('prevents reuse revocation across two real processes sharing one profile via mtimeMs disk re-read', async () => {
     server.accessTokenTtlMs = 1_000
-    seedSignedInProfile(userDataPath, Date.now() - 5_000)
+    seedSignedInProfile(userDataPath, EXPIRED_AT)
 
     const procA = await spawnSessionWorker(userDataPath, server.baseUrl)
     const procB = await spawnSessionWorker(userDataPath, server.baseUrl)
@@ -480,6 +487,7 @@ describe('cloud session sleep/wake refresh invariants (real wiring)', () => {
     const rotA2 = await procA.rpc('force-refresh')
     expect(rotA2).toMatchObject({ ok: true, status: 'found', refreshToken: 'rt_gen_3' })
 
+    // ast-grep-ignore: test-no-wall-clock -- advances virtual server clock 2 h past live session expiresAt
     const baseNow = Date.now()
     server.nowMs = () => baseNow + 2 * 3_600_000
 
@@ -499,7 +507,7 @@ describe('cloud session sleep/wake refresh invariants (real wiring)', () => {
   it('produces zero 401 reused sign-outs on a pre-#1697 strict-grace server across sleep and wake', async () => {
     server.strictPre1697Grace = true
     const authConfig = server.authConfig()
-    seedSignedInProfile(userDataPath, Date.now() - 5_000)
+    seedSignedInProfile(userDataPath, EXPIRED_AT)
 
     publishSystemSuspend()
     const mint = desktopConnectorTokenMint(authConfig, userDataPath, SLEEP_FIXTURE_USER.userId)

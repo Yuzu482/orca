@@ -1,4 +1,5 @@
 import { isBackgroundRefreshSuspended, onSystemResume } from '../../../power/system-power-lifecycle'
+import type { CoordinatedRelayBroker } from './relay-coordinated-broker'
 
 const RETRY_BASE_MS = 1_000
 const RETRY_MAX_MS = 5 * 60_000
@@ -57,6 +58,24 @@ export class RelayRetrySchedule {
     return true
   }
 
+  /** Drops local jitter on wake while preserving any Retry-After floor and original retry fence. */
+  expediteOnResume(): boolean {
+    const retry = this.pendingRetry
+    if (!this.timer || !retry) {
+      return false
+    }
+    const ms = this.notBefore - Date.now()
+    if (ms > 0) {
+      clearTimeout(this.timer)
+      this.dueAt = this.notBefore
+      this.timer = setTimeout(() => this.fire(retry), ms)
+    } else {
+      this.reset()
+      this.fire(retry)
+    }
+    return true
+  }
+
   private fire(retry: () => void): void {
     this.clearTimer()
     retry()
@@ -96,21 +115,28 @@ export class RelayRetrySchedule {
 /** Tracks background relay reconciles deferred during OS sleep and wakes them on resume. */
 export class RelaySuspendGate {
   private deferred = false
+  private deferredFloorAt = 0
   private unsubscribe: (() => void) | null
 
   constructor(
     private readonly retry: RelayRetrySchedule,
     private readonly hooks: {
       canResume: () => boolean
-      getActiveBroker: () => {
-        isLive?: () => boolean
-        isRecovering?: () => boolean
-        controlRecovery?: { expediteRecovery: () => boolean } | null
-      } | null
+      getActiveBroker: () => CoordinatedRelayBroker | null
       onWakeReconcile: () => void
     }
   ) {
     this.unsubscribe = onSystemResume(() => this.handleResume())
+  }
+
+  private runOrDelayWake(): void {
+    const ms = this.deferredFloorAt - Date.now()
+    this.deferredFloorAt = 0
+    if (ms > 0) {
+      this.retry.schedule(ms, () => this.hooks.canResume() && this.hooks.onWakeReconcile(), ms)
+    } else {
+      this.hooks.onWakeReconcile()
+    }
   }
 
   private handleResume(): void {
@@ -119,18 +145,16 @@ export class RelaySuspendGate {
     if (!this.hooks.canResume()) {
       return
     }
-    const hadRetry = this.retry.pending
-    if (hadRetry) {
-      this.retry.cancel()
-      this.retry.reset()
-    }
     const broker = this.hooks.getActiveBroker()
     if (broker && ((broker.isLive?.() ?? true) || broker.isRecovering?.())) {
       broker.controlRecovery?.expediteRecovery()
+      if (hadDeferred) {
+        this.runOrDelayWake()
+      }
       return
     }
-    if (hadDeferred || hadRetry || !broker) {
-      this.hooks.onWakeReconcile()
+    if (!this.retry.expediteOnResume() && (hadDeferred || !broker)) {
+      this.runOrDelayWake()
     }
   }
 
@@ -138,34 +162,40 @@ export class RelaySuspendGate {
     if (!background || !isBackgroundRefreshSuspended()) {
       return false
     }
-    this.deferred = true
-    return true
+    return (this.deferred = true)
   }
 
-  deferErrorIfSuspended(): boolean {
+  deferErrorIfSuspended(retryAfterMs = 0): boolean {
     if (!isBackgroundRefreshSuspended()) {
       return false
     }
+    if (retryAfterMs > 0) {
+      this.deferredFloorAt = Math.max(this.deferredFloorAt, Date.now() + retryAfterMs)
+    }
     this.retry.reset()
-    this.deferred = true
-    return true
+    return (this.deferred = true)
   }
 
-  scheduleRetry(retryAfterMs: number, isCurrent: () => boolean, run: () => void): void {
+  scheduleRetry(
+    retryAfterMs: number,
+    isCurrent: () => boolean,
+    run: () => void,
+    isForeground?: () => boolean
+  ): void {
     this.retry.schedule(retryAfterMs, () => {
-      if (!isCurrent() || this.deferErrorIfSuspended()) {
-        return
+      if (isCurrent() && (isForeground?.() || !this.deferErrorIfSuspended())) {
+        run()
       }
-      run()
     })
   }
 
   clear(): void {
     this.deferred = false
+    this.deferredFloorAt = 0
   }
 
   stop(): void {
-    this.deferred = false
+    this.clear()
     this.unsubscribe?.()
     this.unsubscribe = null
   }

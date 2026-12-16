@@ -50,29 +50,23 @@ export class RelayWallClockTimer {
   }
 
   cancel(): void {
-    if (this.timer) {
-      clearTimeout(this.timer)
-      this.timer = null
-    }
+    clearTimeout(this.timer ?? undefined)
+    this.timer = null
     this.unsubscribe?.()
     this.unsubscribe = null
     this.task = null
   }
 
   private arm(delayMs: number): void {
-    if (this.timer) {
-      clearTimeout(this.timer)
-    }
+    clearTimeout(this.timer ?? undefined)
     this.timer = setTimeout(() => this.fire(), delayMs)
   }
 
   private fire(): void {
     // Keep the resume listener armed so a DarkWake timer tick defers until a real wake.
     if (this.isSuspended()) {
-      if (this.timer) {
-        clearTimeout(this.timer)
-        this.timer = null
-      }
+      clearTimeout(this.timer ?? undefined)
+      this.timer = null
       return
     }
     const task = this.task

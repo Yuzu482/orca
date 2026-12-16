@@ -1,7 +1,7 @@
 import { delayUnlessAborted } from '../../shared/concurrency/abort-aware-delay'
 import { ConnectorPollControl } from '../../shared/connectors/connector-cloud-contract'
 import { isBackgroundRefreshSuspended, onSystemResume } from '../power/system-power-lifecycle'
-import type { ConnectorFailure } from './connector-cloud-request'
+import { CONNECTOR_MAX_RETRY_AFTER_MS, type ConnectorFailure } from './connector-cloud-request'
 import type { ConnectorSnapshotReason } from './connector-snapshot-trace'
 import { connectorRetryDelayMs } from './connector-outbox'
 
@@ -107,18 +107,17 @@ export async function obeyConnectorPollControl(
   return null
 }
 
-/** Suspends background poll cycles cleanly until OS resume (or client stop). */
 export async function waitWhileBackgroundSuspended(signal: AbortSignal): Promise<void> {
   if (!isBackgroundRefreshSuspended() || signal.aborted) {
     return
   }
   await new Promise<void>((resolve) => {
     const done = (): void => {
-      unsubscribe()
+      unsub()
       signal.removeEventListener('abort', done)
       resolve()
     }
-    const unsubscribe = onSystemResume(done)
+    const unsub = onSystemResume(done)
     signal.addEventListener('abort', done, { once: true })
     if (!isBackgroundRefreshSuspended() || signal.aborted) {
       done()
@@ -126,30 +125,34 @@ export async function waitWhileBackgroundSuspended(signal: AbortSignal): Promise
   })
 }
 
-/** Poll retry backoff that pauses during sleep and cancels immediately on system resume. */
 export class ConnectorPollBackoff {
   private failures = 0
+  private notBefore = 0
   private retryWake: AbortController | null = null
-  private unsubscribeResume: (() => void) | null = null
+  private unsubResume: (() => void) | null = null
+
+  get paused(): boolean {
+    return isBackgroundRefreshSuspended()
+  }
 
   attachResume(signal: AbortSignal, onResume: () => void): void {
-    this.unsubscribeResume?.()
-    this.unsubscribeResume = onSystemResume(() => {
-      if (signal.aborted) {
-        return
+    this.unsubResume?.()
+    this.unsubResume = onSystemResume(() => {
+      if (!signal.aborted) {
+        this.cut()
+        onResume()
       }
-      this.cut()
-      onResume()
     })
   }
 
   reset(): void {
-    this.failures = 0
+    this.failures = this.notBefore = 0
   }
 
   stop(): void {
-    this.unsubscribeResume?.()
-    this.unsubscribeResume = null
+    this.unsubResume?.()
+    this.unsubResume = null
+    this.notBefore = 0
     this.cut()
   }
 
@@ -159,29 +162,40 @@ export class ConnectorPollBackoff {
     this.retryWake = null
   }
 
+  private async waitFloor(signal: AbortSignal): Promise<void> {
+    const ms = this.notBefore - Date.now()
+    if (ms > 0 && !signal.aborted) {
+      await delayUnlessAborted(ms, signal)
+    }
+  }
+
   async ready(signal: AbortSignal): Promise<boolean> {
     await waitWhileBackgroundSuspended(signal)
+    await this.waitFloor(signal)
     return !signal.aborted
   }
 
   async wait(failure: ConnectorFailure, random: () => number, signal: AbortSignal): Promise<null> {
+    const floorMs = Math.min(failure.retryAfterMs ?? 0, CONNECTOR_MAX_RETRY_AFTER_MS)
+    if (floorMs > 0) {
+      this.notBefore = Math.max(this.notBefore, Date.now() + floorMs)
+    }
     if (isBackgroundRefreshSuspended()) {
       await waitWhileBackgroundSuspended(signal)
-      return null
-    }
-    const wake = new AbortController()
-    this.retryWake = wake
-    try {
-      return await waitPollRetry(
-        this.failures++,
-        failure,
-        random,
-        AbortSignal.any([signal, wake.signal])
-      )
-    } finally {
-      if (this.retryWake === wake) {
-        this.retryWake = null
+    } else {
+      const wake = (this.retryWake = new AbortController())
+      try {
+        await waitPollRetry(
+          this.failures++,
+          failure,
+          random,
+          AbortSignal.any([signal, wake.signal])
+        )
+      } finally {
+        this.retryWake = this.retryWake === wake ? null : this.retryWake
       }
     }
+    await this.waitFloor(signal)
+    return null
   }
 }

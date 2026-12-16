@@ -142,6 +142,10 @@ export type RelayRecoveryWait = 'expedite' | 'wait' | 'none'
 export class RelayReadinessWaiters {
   private readonly releases = new Set<() => void>()
 
+  hasWaiters(): boolean {
+    return this.releases.size > 0
+  }
+
   /** True when work settles first; false on deadline or release. */
   async until(
     work: Promise<unknown> | ((signal: AbortSignal) => Promise<unknown>),
