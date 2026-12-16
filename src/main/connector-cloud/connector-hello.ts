@@ -126,7 +126,7 @@ export async function sayConnectorHello(
         CONNECTOR_PATHS.botPages,
         { v: 1, ...botPages, index, bots },
         z.undefined(),
-        { method: 'PUT', signal }
+        { method: 'PUT', signal, background: true }
       )
       if (!staged.ok) {
         return staged
@@ -136,7 +136,8 @@ export async function sayConnectorHello(
   const { body, trimmed } = connectorHello(machine, said, botPages)
   const answer = await transport.call(CONNECTOR_PATHS.hello, body, ConnectorHelloAnswer, {
     method: 'PUT',
-    signal
+    signal,
+    background: true
   })
   return answer.ok ? { ok: true, value: { answer: answer.value, trimmed } } : answer
 }

@@ -1,3 +1,5 @@
+import { isBackgroundRefreshSuspended, onSystemResume } from '../../../power/system-power-lifecycle'
+
 const RETRY_BASE_MS = 1_000
 const RETRY_MAX_MS = 5 * 60_000
 
@@ -88,5 +90,83 @@ export class RelayRetrySchedule {
     for (const resolve of waiters) {
       resolve()
     }
+  }
+}
+
+/** Tracks background relay reconciles deferred during OS sleep and wakes them on resume. */
+export class RelaySuspendGate {
+  private deferred = false
+  private unsubscribe: (() => void) | null
+
+  constructor(
+    private readonly retry: RelayRetrySchedule,
+    private readonly hooks: {
+      canResume: () => boolean
+      getActiveBroker: () => {
+        isLive?: () => boolean
+        isRecovering?: () => boolean
+        controlRecovery?: { expediteRecovery: () => boolean } | null
+      } | null
+      onWakeReconcile: () => void
+    }
+  ) {
+    this.unsubscribe = onSystemResume(() => this.handleResume())
+  }
+
+  private handleResume(): void {
+    const hadDeferred = this.deferred
+    this.deferred = false
+    if (!this.hooks.canResume()) {
+      return
+    }
+    const hadRetry = this.retry.pending
+    if (hadRetry) {
+      this.retry.cancel()
+      this.retry.reset()
+    }
+    const broker = this.hooks.getActiveBroker()
+    if (broker && ((broker.isLive?.() ?? true) || broker.isRecovering?.())) {
+      broker.controlRecovery?.expediteRecovery()
+      return
+    }
+    if (hadDeferred || hadRetry || !broker) {
+      this.hooks.onWakeReconcile()
+    }
+  }
+
+  deferIfSuspended(background = true): boolean {
+    if (!background || !isBackgroundRefreshSuspended()) {
+      return false
+    }
+    this.deferred = true
+    return true
+  }
+
+  deferErrorIfSuspended(): boolean {
+    if (!isBackgroundRefreshSuspended()) {
+      return false
+    }
+    this.retry.reset()
+    this.deferred = true
+    return true
+  }
+
+  scheduleRetry(retryAfterMs: number, isCurrent: () => boolean, run: () => void): void {
+    this.retry.schedule(retryAfterMs, () => {
+      if (!isCurrent() || this.deferErrorIfSuspended()) {
+        return
+      }
+      run()
+    })
+  }
+
+  clear(): void {
+    this.deferred = false
+  }
+
+  stop(): void {
+    this.deferred = false
+    this.unsubscribe?.()
+    this.unsubscribe = null
   }
 }

@@ -5,6 +5,7 @@ import {
   CONNECTOR_WAKE_MAX_HOLD_MS,
   type ConnectorWakeOffer
 } from '../../../cloud/packages/connector-contract/src/wake-messages'
+import { isBackgroundRefreshSuspended, onSystemResume } from '../power/system-power-lifecycle'
 import type { ConnectorWakeTokenResult } from './connector-transport'
 import {
   openConnectorWakeSocket,
@@ -62,8 +63,11 @@ export class ConnectorWakeChannel {
   private owed: 'wake' | 'other' | null = null
   private safetyDueAt = 0
   private changed: (() => void) | null = null
+  private unsubscribeResume: (() => void) | null = null
 
-  constructor(private readonly deps: ConnectorWakeChannelDeps) {}
+  constructor(private readonly deps: ConnectorWakeChannelDeps) {
+    this.unsubscribeResume = onSystemResume(() => this.resume())
+  }
 
   /** Each hello answer: its offer, or null when it offers none. */
   offer(offer: ConnectorWakeChannelOffer | null): void {
@@ -139,8 +143,28 @@ export class ConnectorWakeChannel {
     this.notify()
   }
 
+  /** System woke: cut any sleep backoff and redial right away when an offer is active. */
+  resume(): void {
+    if (this.stopped || !this.offered || this.refused) {
+      return
+    }
+    this.failures = 0
+    this.attempt = 0
+    if (this.redial) {
+      clearTimeout(this.redial)
+      this.redial = null
+    }
+    if (!this.open && !this.socket && !this.dialing) {
+      this.dial(false)
+    }
+    this.owed ??= 'other'
+    this.notify()
+  }
+
   stop(): void {
     this.stopped = true
+    this.unsubscribeResume?.()
+    this.unsubscribeResume = null
     this.offered = null
     this.drop()
     this.notify()
@@ -168,7 +192,15 @@ export class ConnectorWakeChannel {
 
   private dial(renewed: boolean): void {
     const offer = this.offered
-    if (!offer || this.refused || this.stopped || this.socket || this.dialing || this.redial) {
+    if (
+      !offer ||
+      this.refused ||
+      this.stopped ||
+      this.socket ||
+      this.dialing ||
+      this.redial ||
+      isBackgroundRefreshSuspended()
+    ) {
       return
     }
     this.dialing = true
@@ -260,6 +292,10 @@ export class ConnectorWakeChannel {
     this.deps.events?.ended?.(end)
     if (end.action === 'until-hello') {
       this.refused = true
+      this.notify()
+      return
+    }
+    if (isBackgroundRefreshSuspended()) {
       this.notify()
       return
     }

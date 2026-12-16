@@ -1,5 +1,5 @@
-import { existsSync, readFileSync, rmSync } from 'node:fs'
-import { readFile } from 'node:fs/promises'
+import { readFileSync, rmSync, statSync } from 'node:fs'
+import { readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { englishTranslate } from '../../../shared/i18n/english-translate'
 import { getRuntimeDesktopSurface } from '../../runtime/construction/runtime-desktop-surface'
@@ -46,9 +46,38 @@ export type OrcaCloudSessionReadResult =
   /** Unlike decrypt-failed, unreadable proves nothing and must not authorize replacement. */
   | { status: 'unreadable'; persistence: 'none'; error: string }
 
+type SessionFileStamp = { mtimeMs: number; size: number; ino: number }
+
 type CachedOrcaCloudSession = {
   session: OrcaCloudSession
   persistence: Exclude<OrcaCloudSessionPersistence, 'none'>
+  fileStamp?: SessionFileStamp | null
+  fileStampKnown?: boolean
+}
+
+function sameSessionFileStamp(a: SessionFileStamp | null, b: SessionFileStamp | null): boolean {
+  return a === null
+    ? b === null
+    : b !== null && a.mtimeMs === b.mtimeMs && a.size === b.size && a.ino === b.ino
+}
+
+function captureFileStampAsync(cacheKey: string, path: string, session: OrcaCloudSession): void {
+  void stat(path).then(
+    ({ mtimeMs, size, ino }) => {
+      const entry = memorySessions.get(cacheKey)
+      if (entry?.session === session) {
+        entry.fileStamp = { mtimeMs, size, ino }
+        entry.fileStampKnown = true
+      }
+    },
+    () => {
+      const entry = memorySessions.get(cacheKey)
+      if (entry?.session === session) {
+        entry.fileStamp = null
+        entry.fileStampKnown = true
+      }
+    }
+  )
 }
 
 const memorySessions = new Map<string, CachedOrcaCloudSession>()
@@ -93,32 +122,34 @@ function writeOrcaCloudSession(
   if (refusal) {
     throw new OrcaCloudSessionStorageRefusedError(refusal)
   }
+  const path = getOrcaCloudSessionPath(profileId, userDataPath)
   if (secrets.isEncryptionAvailable()) {
-    const encrypted: PersistedEncryptedSession = {
+    writeSecureJsonFile(path, {
       version: 1,
       format: sealedSessionFormat(secrets),
       savedAt: Date.now(),
       ciphertext: secrets.encryptString(JSON.stringify(session)).toString('base64')
-    }
-    writeSecureJsonFile(getOrcaCloudSessionPath(profileId, userDataPath), encrypted)
+    } satisfies PersistedEncryptedSession)
     rememberMemorySession(cacheKey, { session, persistence: 'encrypted' })
+    captureFileStampAsync(cacheKey, path, session)
     return 'encrypted'
   }
 
   if (allowsPlaintextOrcaCloudSession()) {
-    const plaintext: PersistedPlaintextSession = {
+    writeSecureJsonFile(path, {
       version: 1,
       format: 'dev-plaintext-v1',
       savedAt: Date.now(),
       session
-    }
-    writeSecureJsonFile(getOrcaCloudSessionPath(profileId, userDataPath), plaintext)
+    } satisfies PersistedPlaintextSession)
     rememberMemorySession(cacheKey, { session, persistence: 'dev-plaintext' })
+    captureFileStampAsync(cacheKey, path, session)
     return 'dev-plaintext'
   }
 
   // Production refresh tokens must not fall back to plaintext; retain them in memory until restart.
   rememberMemorySession(cacheKey, { session, persistence: 'memory-only' })
+  captureFileStampAsync(cacheKey, path, session)
   return 'memory-only'
 }
 
@@ -184,26 +215,51 @@ export function readOrcaCloudSession(
   if (unsaved) {
     return { status: 'found', session: unsaved.session, persistence: 'memory-only' }
   }
+  const path = getOrcaCloudSessionPath(profileId, userDataPath)
+  let diskStamp: SessionFileStamp | null = null
+  try {
+    const { mtimeMs, size, ino } = statSync(path)
+    diskStamp = { mtimeMs, size, ino }
+  } catch {
+    diskStamp = null
+  }
   const memorySession = memorySessions.get(cacheKey)
   if (memorySession) {
-    memorySessions.delete(cacheKey)
-    memorySessions.set(cacheKey, memorySession)
-    return {
-      status: 'found',
-      session: memorySession.session,
-      persistence: memorySession.persistence
+    if (memorySession.persistence === 'memory-only' && !memorySession.fileStampKnown) {
+      memorySession.fileStamp = diskStamp
+      memorySession.fileStampKnown = true
+    }
+    // Re-read when another process updated or removed account-session.json.enc on disk.
+    const cacheFresh =
+      memorySession.fileStampKnown === true &&
+      (memorySession.persistence === 'memory-only' || diskStamp !== null) &&
+      sameSessionFileStamp(memorySession.fileStamp ?? null, diskStamp)
+    if (cacheFresh) {
+      memorySessions.delete(cacheKey)
+      memorySessions.set(cacheKey, memorySession)
+      return {
+        status: 'found',
+        session: memorySession.session,
+        persistence: memorySession.persistence
+      }
     }
   }
 
-  const path = getOrcaCloudSessionPath(profileId, userDataPath)
-  if (!existsSync(path)) {
+  if (diskStamp === null) {
+    memorySessions.delete(cacheKey)
     return { status: 'missing', persistence: 'none' }
   }
 
   try {
+    // Capture stat before read so a concurrent replacement stays older than disk and re-reads next.
     const result = decodeStoredOrcaCloudSession(readFileSync(path, 'utf-8'))
     if (result.status === 'found' && result.persistence !== 'none') {
-      rememberMemorySession(cacheKey, { session: result.session, persistence: result.persistence })
+      rememberMemorySession(cacheKey, {
+        session: result.session,
+        persistence: result.persistence,
+        fileStamp: diskStamp,
+        fileStampKnown: true
+      })
     }
     return result
   } catch (error) {

@@ -1,4 +1,5 @@
 import type { OrcaAccountService } from '../orca-account-service'
+import { isBackgroundRefreshSuspended, onSystemResume } from '../../power/system-power-lifecycle'
 import {
   checkTeamPolicyExpiry,
   getActivePolicyRefreshState,
@@ -15,6 +16,7 @@ export function scheduleTeamPolicyRefresh(
   let stopped = false
   let refreshing = false
   let hasRefreshed = false
+  let pendingResume = false
   let timer: ReturnType<typeof setTimeout> | undefined
   let scheduledDelay: number | undefined
   const schedule = (): void => {
@@ -31,7 +33,7 @@ export function scheduleTeamPolicyRefresh(
       clearTimeout(timer)
       timer = undefined
     }
-    if (delay !== undefined && !refreshing && !timer) {
+    if (delay !== undefined && !refreshing && !timer && !isBackgroundRefreshSuspended()) {
       scheduledDelay = delay
       timer = setTimeout(run, delay)
       timer.unref?.()
@@ -47,18 +49,43 @@ export function scheduleTeamPolicyRefresh(
     } finally {
       checkTeamPolicyExpiry()
       refreshing = false
-      schedule()
+      if (pendingResume && !stopped && !isBackgroundRefreshSuspended()) {
+        pendingResume = false
+        run()
+      } else {
+        pendingResume = false
+        schedule()
+      }
     }
   }
   const run = (): void => {
     timer = undefined
+    if (stopped || isBackgroundRefreshSuspended()) {
+      return
+    }
     void refresh().catch((error) => console.warn('[orca-account] Team refresh failed:', error))
   }
   const unsubscribe = onTeamCapabilitiesInvalidated(schedule)
+  const unsubscribeResume = onSystemResume(() => {
+    if (stopped || !getActivePolicyRefreshState()) {
+      return
+    }
+    if (refreshing) {
+      pendingResume = true
+      return
+    }
+    if (timer) {
+      clearTimeout(timer)
+      timer = undefined
+      scheduledDelay = undefined
+    }
+    run()
+  })
   schedule()
   return () => {
     stopped = true
     unsubscribe()
+    unsubscribeResume()
     clearTimeout(timer)
   }
 }

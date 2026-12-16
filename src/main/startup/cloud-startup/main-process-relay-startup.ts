@@ -1,5 +1,6 @@
-import { app, powerMonitor } from 'electron'
+import { app } from 'electron'
 import { getProfileUserDataPath } from '../../orca-profiles/profile-storage-paths'
+import { onSystemResume } from '../../power/system-power-lifecycle'
 import type { OrcaRuntimeRpcServer } from '../../runtime/rpc/server/runtime-rpc'
 import { installRelayHost } from '../../runtime/mobile-cloud-relay/relay-host-install'
 import { publishDesktopRelayStatus } from './main-process-relay-status'
@@ -22,5 +23,5 @@ export function startMainProcessRelayService(runtimeRpc: OrcaRuntimeRpcServer): 
     isFenced: isMainProcessCloudFenced,
     onStatus: publishDesktopRelayStatus
   })
-  powerMonitor.on('resume', () => state.core.relayHost?.ensureLive())
+  onSystemResume(() => state.core.relayHost?.ensureLive())
 }

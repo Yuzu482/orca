@@ -1,5 +1,6 @@
 import { delayUnlessAborted } from '../../shared/concurrency/abort-aware-delay'
 import { ConnectorPollControl } from '../../shared/connectors/connector-cloud-contract'
+import { isBackgroundRefreshSuspended, onSystemResume } from '../power/system-power-lifecycle'
 import type { ConnectorFailure } from './connector-cloud-request'
 import type { ConnectorSnapshotReason } from './connector-snapshot-trace'
 import { connectorRetryDelayMs } from './connector-outbox'
@@ -104,4 +105,83 @@ export async function obeyConnectorPollControl(
     'pausedForMs' in control.data ? control.data.pausedForMs : connectorReconnectSpreadMs(random)
   await delayUnlessAborted(waitMs, signal)
   return null
+}
+
+/** Suspends background poll cycles cleanly until OS resume (or client stop). */
+export async function waitWhileBackgroundSuspended(signal: AbortSignal): Promise<void> {
+  if (!isBackgroundRefreshSuspended() || signal.aborted) {
+    return
+  }
+  await new Promise<void>((resolve) => {
+    const done = (): void => {
+      unsubscribe()
+      signal.removeEventListener('abort', done)
+      resolve()
+    }
+    const unsubscribe = onSystemResume(done)
+    signal.addEventListener('abort', done, { once: true })
+    if (!isBackgroundRefreshSuspended() || signal.aborted) {
+      done()
+    }
+  })
+}
+
+/** Poll retry backoff that pauses during sleep and cancels immediately on system resume. */
+export class ConnectorPollBackoff {
+  private failures = 0
+  private retryWake: AbortController | null = null
+  private unsubscribeResume: (() => void) | null = null
+
+  attachResume(signal: AbortSignal, onResume: () => void): void {
+    this.unsubscribeResume?.()
+    this.unsubscribeResume = onSystemResume(() => {
+      if (signal.aborted) {
+        return
+      }
+      this.cut()
+      onResume()
+    })
+  }
+
+  reset(): void {
+    this.failures = 0
+  }
+
+  stop(): void {
+    this.unsubscribeResume?.()
+    this.unsubscribeResume = null
+    this.cut()
+  }
+
+  cut(): void {
+    this.failures = 0
+    this.retryWake?.abort()
+    this.retryWake = null
+  }
+
+  async ready(signal: AbortSignal): Promise<boolean> {
+    await waitWhileBackgroundSuspended(signal)
+    return !signal.aborted
+  }
+
+  async wait(failure: ConnectorFailure, random: () => number, signal: AbortSignal): Promise<null> {
+    if (isBackgroundRefreshSuspended()) {
+      await waitWhileBackgroundSuspended(signal)
+      return null
+    }
+    const wake = new AbortController()
+    this.retryWake = wake
+    try {
+      return await waitPollRetry(
+        this.failures++,
+        failure,
+        random,
+        AbortSignal.any([signal, wake.signal])
+      )
+    } finally {
+      if (this.retryWake === wake) {
+        this.retryWake = null
+      }
+    }
+  }
 }
