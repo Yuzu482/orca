@@ -6,7 +6,7 @@ import {
 } from './structured-agent-session-queued-cards'
 import { createQueueBatchOffer, queueBatchLive } from './structured-agent-session-queue-batch'
 
-// Guards PR_NUMBER: a streamed reply re-renders the queue every token, so Send all's offer must not re-walk the cards.
+// Guards #70758: a streamed reply re-renders the queue every token, so Send all's offer must not re-walk the cards.
 it('walks the displayed cards once per changed input and never per unchanged streamed update', () => {
   const messages: AgentSessionQueuedMessage[] = Array.from({ length: 51 }, (_, position) => ({
     messageId: `m${position}`,
