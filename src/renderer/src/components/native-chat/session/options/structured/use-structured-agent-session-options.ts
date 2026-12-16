@@ -198,13 +198,13 @@ export function useStructuredAgentSessionOptions(args: StructuredAgentSessionOpt
     [setOption, optionSnapshot, demandModelCatalog, checkCliUpdate, writer, surfaceCliUpdate]
   )
 
+  const reportedSteering = support?.fence === fence ? support.steering : undefined
   const steerInterrupts =
-    transportEnabled &&
-    structuredAgentSteerInterrupts(
-      hostAgent,
-      support?.fence === fence ? support.steering : undefined
-    )
-  const fullSessionSupport = { ...sessionSupport, steerInterrupts }
+    transportEnabled && structuredAgentSteerInterrupts(hostAgent, reportedSteering)
+  // Until either source answers, steerInterrupts is only a guess.
+  const steeringKnown =
+    transportEnabled && (reportedSteering ?? hostAgent?.capabilities.steering) !== undefined
+  const fullSessionSupport = { ...sessionSupport, steerInterrupts, steeringKnown }
   return {
     conversationCommands: support?.commands ?? [],
     compactInstructions: support?.compactInstructions === true,

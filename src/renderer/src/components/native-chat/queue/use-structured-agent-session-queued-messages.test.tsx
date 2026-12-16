@@ -436,7 +436,8 @@ it('keeps Send all waiting behind a send of unknown outcome even when it could j
     ...pendingQueueArgs(sessionId, mutate),
     batchCurrent: true,
     queuedMessages: queued,
-    turnId: 'turn-1'
+    turnId: 'turn-1',
+    steeringKnown: true
   }
   const view = renderHook(useStructuredAgentSessionQueuedMessages, { initialProps: args })
   expect(view.result.current.sendAll?.block).toBe('working')

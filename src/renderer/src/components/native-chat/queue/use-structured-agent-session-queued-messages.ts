@@ -66,6 +66,8 @@ export function useStructuredAgentSessionQueuedMessages(args: {
   /** The running turn, which Send all may join once the host takes it. */
   turnId?: string | null
   queueSendsNext?: boolean
+  /** The agent's steering is known, so `steerInterrupts` can be trusted for a running turn. */
+  steeringKnown?: boolean
   /** The chat's current agent, used to tag cards that switch to another agent. */
   chatAgent?: string
   steerInterrupts: boolean
@@ -242,6 +244,7 @@ export function useStructuredAgentSessionQueuedMessages(args: {
     reordered,
     editing: editingMessageId !== undefined,
     busy: !clearCapable || queuePending !== null,
+    stableMessages: queuedMessages,
     run: useCallback(
       (messageIds, action) =>
         readInFlight().size === 0

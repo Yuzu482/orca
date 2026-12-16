@@ -26,7 +26,7 @@ function offer(
     live: boolean
     turnId?: string | null
     queueSendsNext?: boolean
-    steerInterrupts?: boolean
+    steering?: 'steer' | 'interrupt' | null
     messages?: AgentSessionQueuedMessage[]
   }
 ) {
@@ -36,16 +36,21 @@ function offer(
     options.live,
     options.turnId === undefined ? 'turn-7' : options.turnId,
     options.queueSendsNext ?? false,
-    options.steerInterrupts ?? false
+    options.steering === null ? undefined : (options.steering ?? 'steer')
   )
   // The agent is working: only a live target lifts the wait.
-  return queueBatchOffer(messages, cards, queueBatchClientBlock({ working: !live }), live)
+  return shape(queueBatchOffer(messages, cards, queueBatchClientBlock({ working: !live }), live))
+}
+
+/** The offer as the person sees it and the payload a press would send. */
+function shape(offer: ReturnType<typeof queueBatchOffer>) {
+  return offer.block ? { block: offer.block } : { batch: offer.buildBatch(), mode: offer.mode }
 }
 
 it('sends idle, joins a running turn as steer or interrupt, and keeps older hosts waiting', () => {
   const idleMessages = queue()
   const idleCards = projectQueuedMessageCards(idleMessages, [], { chatAgent: 'claude' })
-  expect(queueBatchOffer(idleMessages, idleCards, undefined)).toEqual({
+  expect(shape(queueBatchOffer(idleMessages, idleCards, undefined))).toEqual({
     batch: { revision: 'rev-1', messageIds: ['m0', 'm1'] },
     mode: 'send'
   })
@@ -54,7 +59,7 @@ it('sends idle, joins a running turn as steer or interrupt, and keeps older host
     batch: { liveTurnId: 'turn-7', revision: 'rev-1', messageIds: ['m0', 'm1'] },
     mode: 'steer'
   })
-  expect(offer('gemini', { live: true, steerInterrupts: true })).toEqual({
+  expect(offer('gemini', { live: true, steering: 'interrupt' })).toEqual({
     batch: { liveTurnId: 'turn-7', revision: 'rev-1', messageIds: ['m0', 'm1'] },
     mode: 'interrupt'
   })
@@ -75,7 +80,9 @@ it('sends idle, joins a running turn as steer or interrupt, and keeps older host
     offer('claude', { live: false }),
     offer('claude', { live: true, turnId: 'compact:turn-7' }),
     offer('claude', { live: true, turnId: null }),
-    offer('claude', { live: true, queueSendsNext: true })
+    offer('claude', { live: true, queueSendsNext: true }),
+    // Steering not reported yet: never promise Steer all to an agent that may only interrupt.
+    offer('gemini', { live: true, steering: null })
   ]) {
     expect(stale).toEqual({ block: 'working' })
   }
@@ -88,7 +95,7 @@ it('blocks a live batch holding another agent pick, while stronger blockers stil
     block: 'held'
   })
   const cards = projectQueuedMessageCards(picked, [], { chatAgent: 'claude', agentWorking: true })
-  const live = queueBatchLive(true, 'turn-7', false, false)
+  const live = queueBatchLive(true, 'turn-7', false, 'steer')
   expect(queueBatchOffer(picked, cards, queueBatchClientBlock({ stopping: true }), live)).toEqual({
     block: 'stopping'
   })

@@ -32,18 +32,20 @@ export type QueueBatchControl = {
 /** The running ordinary turn a batch may join, on a host advertising `agent-session.queue-batch-live.v1`. */
 export type QueueBatchLive = { turnId: string; steerInterrupts: boolean }
 
-/** Only a real running turn is a target: never a command, nor the queue about to drain on its own. */
+/** Only a real running turn is a target: never a command, nor the queue about to drain on its own.
+ *  Until the agent's steering is known the batch waits, so it never promises Steer all wrongly. */
 export function queueBatchLive(
   liveSupported: boolean,
   turnId: string | null | undefined,
   queueSendsNext: boolean,
-  steerInterrupts: boolean
+  steering: 'steer' | 'interrupt' | undefined
 ): QueueBatchLive | undefined {
   return liveSupported &&
     turnId &&
+    steering &&
     !queueSendsNext &&
     !isStructuredAgentSessionCommandTurnId(turnId)
-    ? { turnId, steerInterrupts }
+    ? { turnId, steerInterrupts: steering === 'interrupt' }
     : undefined
 }
 
@@ -70,8 +72,15 @@ export function queueBatchClientBlock(
 }
 
 type QueueBatchOffer =
-  | { readonly batch: AgentSessionQueueBatch; mode: QueueBatchMode; block?: never }
-  | { batch?: never; mode?: never; block: AgentSessionQueueBatchBlock }
+  | {
+      /** The request payload, built on first call: call it only from a press, never in render. */
+      buildBatch: () => AgentSessionQueueBatch
+      /** `buildBatch()`, for callers that read the payload only inside a press. */
+      readonly batch: AgentSessionQueueBatch
+      mode: QueueBatchMode
+      block?: never
+    }
+  | { buildBatch?: never; batch?: never; mode?: never; block: AgentSessionQueueBatchBlock }
 
 export function queueBatchOffer(
   messages: readonly AgentSessionQueuedMessage[] | null,
@@ -119,15 +128,19 @@ export function queueBatchOffer(
   }
   const revision = head.batchRevision
   let batch: AgentSessionQueueBatch | undefined
+  // Never built for a control a blocker or local action holds disabled.
+  const buildBatch = () => {
+    batch ??= {
+      ...(live ? { liveTurnId: live.turnId } : {}),
+      revision,
+      messageIds: cards.map(({ messageId }) => messageId)
+    }
+    return batch
+  }
   return {
-    // Built on first read (a press), never for a control a blocker or local action holds disabled.
+    buildBatch,
     get batch() {
-      batch ??= {
-        ...(live ? { liveTurnId: live.turnId } : {}),
-        revision,
-        messageIds: cards.map(({ messageId }) => messageId)
-      }
-      return batch
+      return buildBatch()
     },
     mode: !live ? 'send' : interrupts ? 'interrupt' : 'steer'
   }
@@ -136,7 +149,7 @@ export function queueBatchOffer(
 /** Recomputes only when the cards, queue, blocker or live target change, never per streamed update. */
 export function createQueueBatchOffer() {
   let last: { inputs: readonly unknown[]; offer: QueueBatchOffer } | null = null
-  return (
+  const offer = (
     messages: readonly AgentSessionQueuedMessage[] | null,
     cards: readonly QueuedMessageCard[],
     clientBlock: AgentSessionQueueBatchBlock | undefined,
@@ -147,10 +160,16 @@ export function createQueueBatchOffer() {
     if (previous && inputs.every((input, index) => input === previous.inputs[index])) {
       return previous.offer
     }
-    const offer = queueBatchOffer(messages, cards, clientBlock, live)
-    last = { inputs, offer }
-    return offer
+    const next = queueBatchOffer(messages, cards, clientBlock, live)
+    last = { inputs, offer: next }
+    return next
   }
+  /** Drops the retained cards once no batch is offered, as when the queue drains. */
+  offer.clear = (): undefined => {
+    last = null
+    return undefined
+  }
+  return offer
 }
 
 export type QueueBatchAttempt = { key: string; operationId: string }

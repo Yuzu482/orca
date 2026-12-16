@@ -38,7 +38,7 @@ it('walks the displayed cards once per changed input and never per unchanged str
   const offer = createQueueBatchOffer()
   // Each render derives a fresh live target object from the same scalar turn.
   const render = (turnId: string) =>
-    offer(messages, cards, undefined, queueBatchLive(true, turnId, false, false))
+    offer(messages, cards, undefined, queueBatchLive(true, turnId, false, 'steer'))
 
   const first = render('turn-1')
   expect(first.mode).toBe('steer')
@@ -52,7 +52,14 @@ it('walks the displayed cards once per changed input and never per unchanged str
 
   const next = render('turn-2')
   expect(cardReads).toBe(51)
-  expect(next.batch?.liveTurnId).toBe('turn-2')
+  expect(next.buildBatch?.().liveTurnId).toBe('turn-2')
+
+  // A drained queue lets go of the cards it last offered, so the next offer walks them afresh.
+  cardReads = 0
+  expect(offer.clear()).toBeUndefined()
+  const fresh = render('turn-2')
+  expect(cardReads).toBe(51)
+  expect(fresh === next).toBe(false)
 })
 
 // Guards #70758: a queue revision landing while a local action holds Send all disabled must not build its payload.
@@ -78,8 +85,8 @@ it('reads no batch IDs until the payload is used, then sends the current IDs in 
     const sending = queueBatchOffer(messages, [...cards, sendingCard], undefined)
     expect([shown.mode, sending.block, idReads]).toEqual(['send', 'working', 0])
 
-    expect(shown.batch?.messageIds).toEqual(messages.map(({ messageId }) => messageId))
-    expect(shown.batch).toBe(offer(messages, cards, undefined).batch)
+    expect(shown.buildBatch?.().messageIds).toEqual(messages.map(({ messageId }) => messageId))
+    expect(shown.buildBatch?.()).toBe(offer(messages, cards, undefined).buildBatch?.())
     expect(idReads).toBe(count)
   }
 })

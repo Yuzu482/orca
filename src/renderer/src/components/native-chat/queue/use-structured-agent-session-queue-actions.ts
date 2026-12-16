@@ -28,9 +28,12 @@ export function useStructuredAgentSessionQueueBatch(
     reordered,
     editing,
     busy,
-    run
+    run,
+    stableMessages
   }: {
     cards: QueuedMessageCard[]
+    /** The queue as of its card revision: a blocker-only publication keeps this identity. */
+    stableMessages: readonly AgentSessionQueuedMessage[] | null
     reordered: { cards: QueuedMessageCard[]; reorder?: QueuedMessageReorder }
     editing: boolean
     busy: boolean
@@ -54,14 +57,14 @@ export function useStructuredAgentSessionQueueBatch(
     liveCap === 'supported',
     args.turnId,
     args.queueSendsNext === true,
-    args.steerInterrupts
+    args.steeringKnown ? (args.steerInterrupts ? 'interrupt' : 'steer') : undefined
   )
   const joinsTurn = live !== undefined
   const { sending, submissions } = args
   // A send whose outcome is unknown may already be in the running turn: wait rather than join it.
   const unconfirmed = useMemo(
-    () => joinsTurn && unconfirmedSendAwaitsHost(sending ?? [], queuedMessages, submissions),
-    [joinsTurn, sending, queuedMessages, submissions]
+    () => joinsTurn && unconfirmedSendAwaitsHost(sending ?? [], stableMessages, submissions),
+    [joinsTurn, sending, stableMessages, submissions]
   )
   const batchBlock = queueBatchClientBlock({
     stopping: args.stopping,
@@ -77,13 +80,14 @@ export function useStructuredAgentSessionQueueBatch(
   })
   const batchShown = cap === 'supported' && cards.length >= 2
   const offer = useMemo(() => createQueueBatchOffer(), [])
-  const batchOffer = batchShown ? offer(queuedMessages, cards, batchBlock, live) : undefined
+  const batchOffer = batchShown ? offer(queuedMessages, cards, batchBlock, live) : offer.clear()
   const batchAttempt = useNativeChatViewGuardRef<QueueBatchAttempt | null>(
     'queue-batch-attempt',
     null
   )
   const sendAll = useCallback(async (): Promise<boolean> => {
-    const batch = batchOffer?.batch
+    // Built here, never in render: a disabled control must not allocate its payload.
+    const batch = busy ? undefined : batchOffer?.buildBatch?.()
     if (!batch) {
       return false
     }
@@ -113,7 +117,7 @@ export function useStructuredAgentSessionQueueBatch(
       }
       return outcome.kind === 'done'
     })
-  }, [admit, batchAttempt, batchOffer, capturePresentation, run])
+  }, [admit, batchAttempt, batchOffer, busy, capturePresentation, run])
   // A local action in flight disables the button without a reason to show.
   return batchOffer
     ? { block: batchOffer.block, mode: batchOffer.mode, busy, send: sendAll }

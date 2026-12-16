@@ -1,4 +1,4 @@
-import { useId, type Ref } from 'react'
+import { useId, useState, type Ref } from 'react'
 import { AlertCircle, ChevronDown, ChevronUp, Play, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
@@ -58,6 +58,12 @@ export function NativeChatQueueHeader({
   // Rows already show how many are queued; only a collapsed list needs the count.
   const batchMode = sendAll?.mode ?? 'send'
   const batchCopy = sendAll ? queueBatchCopy(batchMode, t) : null
+  const hasHint = Boolean(batchCopy?.hint)
+  // Always controlled: an idle stretch drops any open hint, so it never reopens without a fresh hover or focus.
+  const [hintOpen, setHintOpen] = useState(false)
+  if (!hasHint && hintOpen) {
+    setHintOpen(false)
+  }
   const hiddenCount = t('components.native-chat.queuedMessages.queuedCount', '{{count}} queued', {
     count,
     defaultValue_one: '{{count}} queued'
@@ -65,7 +71,7 @@ export function NativeChatQueueHeader({
   // One mounted trigger in every mode, so focus stays on the button when the agent finishes.
   const batchButton =
     sendAll && batchCopy ? (
-      <Tooltip open={batchCopy.hint ? undefined : false}>
+      <Tooltip open={hasHint && hintOpen} onOpenChange={(next) => setHintOpen(hasHint && next)}>
         <TooltipTrigger asChild>
           <Button
             type="button"

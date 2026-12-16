@@ -217,6 +217,7 @@ export function useStructuredAgentSession(args: StructuredAgentSessionViewArgs) 
     isWorking,
     chatAgent: agent,
     steerInterrupts: options.sessionSupport.steerInterrupts,
+    steeringKnown: options.sessionSupport.steeringKnown,
     stopping: stopControl.stopping,
     transcriptShown: messages.length > 0,
     // Hidden from the transcript, a queue send on its way reads as sending among the cards.
