@@ -18,6 +18,7 @@ import {
 } from '../../../../../shared/agent-session/view/structured-agent-session-queue-batch'
 import type { QueuedMessageCard } from '../../../../../shared/agent-session/view/structured-agent-session-queued-cards'
 import type { QueuedMessageReorder } from './use-structured-agent-session-queued-reorder'
+import { unconfirmedSendAwaitsHost } from './structured-agent-session-sending-queued-cards'
 import type { useStructuredAgentSessionQueuedMessages } from './use-structured-agent-session-queued-messages'
 
 export function useStructuredAgentSessionQueueBatch(
@@ -42,9 +43,9 @@ export function useStructuredAgentSessionQueueBatch(
     capTarget,
     AGENT_SESSION_QUEUE_BATCH_RUNTIME_CAPABILITY
   )
-  // Optional: an older host's missing answer keeps the cached status, so it is not asked again.
+  // Asked only of a batch host, from its cached status: an older host is never asked again.
   const liveCap = useStructuredAgentSessionHostCapabilityState(
-    capTarget,
+    cap === 'supported' ? capTarget : null,
     AGENT_SESSION_QUEUE_BATCH_LIVE_RUNTIME_CAPABILITY,
     false,
     true
@@ -55,11 +56,18 @@ export function useStructuredAgentSessionQueueBatch(
     args.queueSendsNext === true,
     args.steerInterrupts
   )
+  const joinsTurn = live !== undefined
+  const { sending, submissions } = args
+  // A send whose outcome is unknown may already be in the running turn: wait rather than join it.
+  const unconfirmed = useMemo(
+    () => joinsTurn && unconfirmedSendAwaitsHost(sending ?? [], queuedMessages, submissions),
+    [joinsTurn, sending, queuedMessages, submissions]
+  )
   const batchBlock = queueBatchClientBlock({
     stopping: args.stopping,
     prompt: args.hasPendingPrompt,
     editing,
-    working: args.isWorking && !live,
+    working: (args.isWorking && !joinsTurn) || unconfirmed,
     unavailable:
       !batchCurrent ||
       !args.enabled ||

@@ -57,44 +57,38 @@ export function NativeChatQueueHeader({
     : t('components.native-chat.queuedMessages.queued', 'Queued')
   // Rows already show how many are queued; only a collapsed list needs the count.
   const batchMode = sendAll?.mode ?? 'send'
-  const batchLabel =
-    batchMode === 'steer'
-      ? t('components.native-chat.queuedMessages.steerAll', 'Steer all')
-      : batchMode === 'interrupt'
-        ? t('components.native-chat.queuedMessages.interruptAll', 'Interrupt & send all')
-        : t('components.native-chat.queuedMessages.sendAll', 'Send all')
-  const batchHint =
-    batchMode === 'steer'
-      ? t(
-          'components.native-chat.queuedMessages.steerAllHint',
-          'Adds the queued messages to the current reply.'
-        )
-      : batchMode === 'interrupt'
-        ? t(
-            'components.native-chat.queuedMessages.interruptAllHint',
-            'Stops the current reply and sends the queued messages.'
-          )
-        : null
+  const batchCopy = sendAll ? queueBatchCopy(batchMode, t) : null
   const hiddenCount = t('components.native-chat.queuedMessages.queuedCount', '{{count}} queued', {
     count,
     defaultValue_one: '{{count}} queued'
   })
-  const batchButton = sendAll ? (
-    <Button
-      type="button"
-      variant="chat-tool"
-      size="xs"
-      className={cn('shrink-0 whitespace-nowrap', hasBatchAndPause && 'ml-auto')}
-      disabled={Boolean(batchReason) || queuePending !== null || sendAll.busy}
-      aria-describedby={batchReason ? reasonId : undefined}
-      onClick={sendAll.onPress}
-    >
-      <NativeChatPendingIcon pending={batchPending} className="size-3">
-        <QueuedMessageSendNowIcon action={batchMode} className="size-3" />
-      </NativeChatPendingIcon>
-      {batchLabel}
-    </Button>
-  ) : null
+  // One mounted trigger in every mode, so focus stays on the button when the agent finishes.
+  const batchButton =
+    sendAll && batchCopy ? (
+      <Tooltip open={batchCopy.hint ? undefined : false}>
+        <TooltipTrigger asChild>
+          <Button
+            type="button"
+            variant="chat-tool"
+            size="xs"
+            className={cn('shrink-0 whitespace-nowrap', hasBatchAndPause && 'ml-auto')}
+            disabled={Boolean(batchReason) || queuePending !== null || sendAll.busy}
+            aria-describedby={batchReason ? reasonId : undefined}
+            onClick={sendAll.onPress}
+          >
+            <NativeChatPendingIcon pending={batchPending} className="size-3">
+              <QueuedMessageSendNowIcon action={batchMode} className="size-3" />
+            </NativeChatPendingIcon>
+            {batchCopy.label}
+          </Button>
+        </TooltipTrigger>
+        {batchCopy.hint ? (
+          <TooltipContent side="top" sideOffset={4}>
+            {batchCopy.hint}
+          </TooltipContent>
+        ) : null}
+      </Tooltip>
+    ) : null
   return (
     <div data-native-chat-dock-pinned>
       <div
@@ -138,16 +132,7 @@ export function NativeChatQueueHeader({
             ) : null}
           </button>
         )}
-        {batchButton && batchHint ? (
-          <Tooltip>
-            <TooltipTrigger asChild>{batchButton}</TooltipTrigger>
-            <TooltipContent side="top" sideOffset={4}>
-              {batchHint}
-            </TooltipContent>
-          </Tooltip>
-        ) : (
-          batchButton
-        )}
+        {batchButton}
         {pause ? (
           <>
             {/* Each greys during the other: a Resume would send the cards a Clear is deleting. */}
@@ -186,4 +171,29 @@ export function NativeChatQueueHeader({
       ) : null}
     </div>
   )
+}
+
+function queueBatchCopy(
+  mode: QueueBatchMode,
+  t: ReturnType<typeof useTranslate>
+): { label: string; hint: string | null } {
+  if (mode === 'steer') {
+    return {
+      label: t('components.native-chat.queuedMessages.steerAll', 'Steer all'),
+      hint: t(
+        'components.native-chat.queuedMessages.steerAllHint',
+        'Adds the queued messages to the current reply.'
+      )
+    }
+  }
+  if (mode === 'interrupt') {
+    return {
+      label: t('components.native-chat.queuedMessages.interruptAll', 'Interrupt & send all'),
+      hint: t(
+        'components.native-chat.queuedMessages.interruptAllHint',
+        'Stops the current reply and sends the queued messages.'
+      )
+    }
+  }
+  return { label: t('components.native-chat.queuedMessages.sendAll', 'Send all'), hint: null }
 }

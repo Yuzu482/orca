@@ -4,17 +4,25 @@ import {
   projectQueuedMessageCards,
   type QueuedMessageCard
 } from './structured-agent-session-queued-cards'
-import { createQueueBatchOffer, queueBatchLive } from './structured-agent-session-queue-batch'
+import {
+  createQueueBatchOffer,
+  queueBatchLive,
+  queueBatchOffer
+} from './structured-agent-session-queue-batch'
 
-// Guards #70758: a streamed reply re-renders the queue every token, so Send all's offer must not re-walk the cards.
-it('walks the displayed cards once per changed input and never per unchanged streamed update', () => {
-  const messages: AgentSessionQueuedMessage[] = Array.from({ length: 51 }, (_, position) => ({
+function queue(count: number, revision: string): AgentSessionQueuedMessage[] {
+  return Array.from({ length: count }, (_, position) => ({
     messageId: `m${position}`,
     position,
     state: 'waiting',
-    batchRevision: 'rev-1',
+    batchRevision: revision,
     body: { kind: 'message', role: 'user', blocks: [{ type: 'text', text: `note ${position}` }] }
   }))
+}
+
+// Guards #70758: a streamed reply re-renders the queue every token, so Send all's offer must not re-walk the cards.
+it('walks the displayed cards once per changed input and never per unchanged streamed update', () => {
+  const messages = queue(51, 'rev-1')
   let cardReads = 0
   const cards = new Proxy(
     projectQueuedMessageCards(messages, [], { chatAgent: 'hermes', agentWorking: true }),
@@ -43,6 +51,35 @@ it('walks the displayed cards once per changed input and never per unchanged str
   expect(cardReads).toBe(0)
 
   const next = render('turn-2')
-  expect(next.batch?.liveTurnId).toBe('turn-2')
   expect(cardReads).toBe(51)
+  expect(next.batch?.liveTurnId).toBe('turn-2')
+})
+
+// Guards #70758: a queue revision landing while a local action holds Send all disabled must not build its payload.
+it('reads no batch IDs until the payload is used, then sends the current IDs in order', () => {
+  for (const count of [51, 510]) {
+    let idReads = 0
+    const messages = queue(count, 'rev-2')
+    const projected = projectQueuedMessageCards(messages, [], { chatAgent: 'claude' })
+    const sendingCard: QueuedMessageCard = { ...projected[0]!, messageId: 'local', hold: 'sending' }
+    const cards = projected.map((card) => {
+      const { messageId, ...rest } = card
+      return Object.defineProperty(rest, 'messageId', {
+        enumerable: true,
+        get: () => {
+          idReads += 1
+          return messageId
+        }
+      }) as QueuedMessageCard
+    })
+    const offer = createQueueBatchOffer()
+    const shown = offer(messages, cards, undefined)
+    // A client-detected sending card wins without collecting IDs either.
+    const sending = queueBatchOffer(messages, [...cards, sendingCard], undefined)
+    expect([shown.mode, sending.block, idReads]).toEqual(['send', 'working', 0])
+
+    expect(shown.batch?.messageIds).toEqual(messages.map(({ messageId }) => messageId))
+    expect(shown.batch).toBe(offer(messages, cards, undefined).batch)
+    expect(idReads).toBe(count)
+  }
 })

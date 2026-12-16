@@ -70,7 +70,7 @@ export function queueBatchClientBlock(
 }
 
 type QueueBatchOffer =
-  | { batch: AgentSessionQueueBatch; mode: QueueBatchMode; block?: never }
+  | { readonly batch: AgentSessionQueueBatch; mode: QueueBatchMode; block?: never }
   | { batch?: never; mode?: never; block: AgentSessionQueueBatchBlock }
 
 export function queueBatchOffer(
@@ -93,7 +93,6 @@ export function queueBatchOffer(
   let separate = false
   let otherAgent = false
   let interrupts = live?.steerInterrupts === true
-  const messageIds: string[] = []
   for (const card of cards) {
     sending ||= card.hold === 'sending'
     held ||= card.hold === 'paused'
@@ -103,7 +102,6 @@ export function queueBatchOffer(
     otherAgent ||= card.targetsOtherAgent === true
     // A Hermes card with an image cannot use its steer command, so the turn is interrupted.
     interrupts ||= card.interruptsTurn === true
-    messageIds.push(card.messageId)
   }
   const reason = sending
     ? 'working'
@@ -119,12 +117,19 @@ export function queueBatchOffer(
   if (reason) {
     return { block: reason }
   }
-  if (!live) {
-    return { batch: { revision: head.batchRevision, messageIds }, mode: 'send' }
-  }
+  const revision = head.batchRevision
+  let batch: AgentSessionQueueBatch | undefined
   return {
-    batch: { liveTurnId: live.turnId, revision: head.batchRevision, messageIds },
-    mode: interrupts ? 'interrupt' : 'steer'
+    // Built on first read (a press), never for a control a blocker or local action holds disabled.
+    get batch() {
+      batch ??= {
+        ...(live ? { liveTurnId: live.turnId } : {}),
+        revision,
+        messageIds: cards.map(({ messageId }) => messageId)
+      }
+      return batch
+    },
+    mode: !live ? 'send' : interrupts ? 'interrupt' : 'steer'
   }
 }
 
