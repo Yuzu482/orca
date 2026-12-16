@@ -22886,6 +22886,10 @@
         "tooLongToSave": "内容太长，无法保存。请缩短内容。",
         "tooLongToSaveQuoted": "内容太长，无法保存。请缩短内容或移除引用。",
         "sendAll": "全部发送",
+        "steerAll": "全部立即发送",
+        "steerAllHint": "将队列中的消息加入当前回复。",
+        "interruptAll": "中断并全部发送",
+        "interruptAllHint": "停止当前回复并发送队列中的消息。",
         "queuedCount_one": "{{count}} 条排队中",
         "switchesTo": "将切换到 {{agent}}"
       },

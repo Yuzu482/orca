@@ -225,7 +225,12 @@ export function NativeChatQueuedMessageList({
             onClearAll={() => refocusAfter(controller.clear())}
             onResume={() => refocusAfter(controller.resume())}
             sendAll={
-              sendAll && { block: sendAll.block, onPress: () => refocusAfter(sendAll.send()) }
+              sendAll && {
+                block: sendAll.block,
+                mode: sendAll.mode,
+                busy: sendAll.busy,
+                onPress: () => refocusAfter(sendAll.send())
+              }
             }
           />
           {cards.length > 0 ? (

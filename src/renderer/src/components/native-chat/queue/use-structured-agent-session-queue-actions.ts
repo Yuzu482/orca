@@ -3,13 +3,17 @@ import { toast } from 'sonner'
 import { useStructuredAgentSessionHostCapabilityState } from '@/runtime/native-chat/host-capabilities/structured-agent-session-host-capability'
 import { useNativeChatViewGuardRef } from '../pane/ownership/native-chat-view-memory'
 import { structuredSessionOperationId } from '../session/structured/writes/structured-agent-session-operation-id'
-import { AGENT_SESSION_QUEUE_BATCH_RUNTIME_CAPABILITY } from '../../../../../shared/agent-session/capabilities/agent-session-runtime-capabilities'
+import {
+  AGENT_SESSION_QUEUE_BATCH_LIVE_RUNTIME_CAPABILITY,
+  AGENT_SESSION_QUEUE_BATCH_RUNTIME_CAPABILITY
+} from '../../../../../shared/agent-session/capabilities/agent-session-runtime-capabilities'
 import type { AgentSessionQueuedMessage } from '../../../../../shared/agent-session/requests/agent-session-queued-message-wire'
 import {
   QUEUE_BATCH_METHOD,
+  createQueueBatchOffer,
   queueBatchAttempt,
   queueBatchClientBlock,
-  queueBatchOffer,
+  queueBatchLive,
   type QueueBatchAttempt
 } from '../../../../../shared/agent-session/view/structured-agent-session-queue-batch'
 import type { QueuedMessageCard } from '../../../../../shared/agent-session/view/structured-agent-session-queued-cards'
@@ -33,15 +37,29 @@ export function useStructuredAgentSessionQueueBatch(
   }
 ) {
   const { admit, capturePresentation, queuedMessages, batchCurrent } = args
+  const capTarget = cards.length >= 2 ? args.editTransport.target : null
   const cap = useStructuredAgentSessionHostCapabilityState(
-    cards.length >= 2 ? args.editTransport.target : null,
+    capTarget,
     AGENT_SESSION_QUEUE_BATCH_RUNTIME_CAPABILITY
+  )
+  // Optional: an older host's missing answer keeps the cached status, so it is not asked again.
+  const liveCap = useStructuredAgentSessionHostCapabilityState(
+    capTarget,
+    AGENT_SESSION_QUEUE_BATCH_LIVE_RUNTIME_CAPABILITY,
+    false,
+    true
+  )
+  const live = queueBatchLive(
+    liveCap === 'supported',
+    args.turnId,
+    args.queueSendsNext === true,
+    args.steerInterrupts
   )
   const batchBlock = queueBatchClientBlock({
     stopping: args.stopping,
     prompt: args.hasPendingPrompt,
     editing,
-    working: args.isWorking || busy,
+    working: args.isWorking && !live,
     unavailable:
       !batchCurrent ||
       !args.enabled ||
@@ -50,10 +68,8 @@ export function useStructuredAgentSessionQueueBatch(
         reordered.cards.some((card, index) => cards[index]?.messageId !== card.messageId))
   })
   const batchShown = cap === 'supported' && cards.length >= 2
-  const batchOffer = useMemo(
-    () => (batchShown ? queueBatchOffer(queuedMessages, cards, batchBlock) : undefined),
-    [batchShown, queuedMessages, cards, batchBlock]
-  )
+  const offer = useMemo(() => createQueueBatchOffer(), [])
+  const batchOffer = batchShown ? offer(queuedMessages, cards, batchBlock, live) : undefined
   const batchAttempt = useNativeChatViewGuardRef<QueueBatchAttempt | null>(
     'queue-batch-attempt',
     null
@@ -90,7 +106,10 @@ export function useStructuredAgentSessionQueueBatch(
       return outcome.kind === 'done'
     })
   }, [admit, batchAttempt, batchOffer, capturePresentation, run])
-  return batchOffer ? { block: batchOffer.block, send: sendAll } : undefined
+  // A local action in flight disables the button without a reason to show.
+  return batchOffer
+    ? { block: batchOffer.block, mode: batchOffer.mode, busy, send: sendAll }
+    : undefined
 }
 
 export function useQueuedMessageIds(messages: readonly AgentSessionQueuedMessage[] | null) {

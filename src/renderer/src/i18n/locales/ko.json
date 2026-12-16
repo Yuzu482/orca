@@ -22998,6 +22998,10 @@
         "tooLongToSave": "너무 길어서 저장할 수 없습니다. 줄이세요.",
         "tooLongToSaveQuoted": "너무 길어서 저장할 수 없습니다. 줄이거나 인용을 삭제하세요.",
         "sendAll": "모두 보내기",
+        "steerAll": "모두 지금 보내기",
+        "steerAllHint": "대기 중인 메시지를 현재 응답에 추가합니다.",
+        "interruptAll": "중단하고 모두 보내기",
+        "interruptAllHint": "현재 응답을 중지하고 대기 중인 메시지를 보냅니다.",
         "switchesTo": "{{agent}}(으)로 전환"
       },
       "thought": "생각함",

@@ -25396,6 +25396,10 @@
         "tooLongToSave": "Longo demais para salvar. Encurte o texto.",
         "tooLongToSaveQuoted": "Longo demais para salvar. Encurte o texto ou remova a citação.",
         "sendAll": "Enviar tudo",
+        "steerAll": "Orientar tudo",
+        "steerAllHint": "Adiciona as mensagens na fila à resposta atual.",
+        "interruptAll": "Interromper e enviar tudo",
+        "interruptAllHint": "Para a resposta atual e envia as mensagens na fila.",
         "switchesTo": "Muda para {{agent}}"
       },
       "thought": "Raciocínio",

@@ -24101,6 +24101,10 @@
         "tooLongToSave": "Zu lang zum Speichern. Den Text kürzen.",
         "tooLongToSaveQuoted": "Zu lang zum Speichern. Den Text kürzen oder das Zitat entfernen.",
         "sendAll": "Alle senden",
+        "steerAll": "Alle steuern",
+        "steerAllHint": "Fügt die Nachrichten in der Warteschlange der aktuellen Antwort hinzu.",
+        "interruptAll": "Unterbrechen & alle senden",
+        "interruptAllHint": "Beendet die aktuelle Antwort und sendet die Nachrichten in der Warteschlange.",
         "switchesTo": "Wechselt zu {{agent}}"
       },
       "thought": "Gedanke",

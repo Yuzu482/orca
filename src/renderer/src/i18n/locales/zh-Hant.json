@@ -24103,6 +24103,10 @@
         "tooLongToSave": "內容太長，無法儲存。請縮短內容。",
         "tooLongToSaveQuoted": "內容太長，無法儲存。請縮短內容或移除引用。",
         "sendAll": "全部傳送",
+        "steerAll": "全部引導",
+        "steerAllHint": "將佇列中的訊息加入目前的回覆。",
+        "interruptAll": "中斷並全部傳送",
+        "interruptAllHint": "停止目前的回覆並傳送佇列中的訊息。",
         "queuedCount_one": "{{count}} 則已排隊",
         "switchesTo": "會切換至 {{agent}}"
       },

@@ -23003,6 +23003,10 @@
         "tooLongToSave": "Demasiado largo para guardar. Acórtalo.",
         "tooLongToSaveQuoted": "Demasiado largo para guardar. Acórtalo o quita la cita.",
         "sendAll": "Enviar todo",
+        "steerAll": "Enviar todo ahora",
+        "steerAllHint": "Añade los mensajes en cola a la respuesta actual.",
+        "interruptAll": "Interrumpir y enviar todo",
+        "interruptAllHint": "Detiene la respuesta actual y envía los mensajes en cola.",
         "switchesTo": "Cambia a {{agent}}"
       },
       "thought": "Pensó",

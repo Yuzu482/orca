@@ -23906,6 +23906,10 @@
         "tooLongToSave": "Trop long pour être enregistré. Raccourcissez-le.",
         "tooLongToSaveQuoted": "Trop long pour être enregistré. Raccourcissez-le ou retirez la citation.",
         "sendAll": "Tout envoyer",
+        "steerAll": "Tout envoyer maintenant",
+        "steerAllHint": "Ajoute les messages en file d’attente à la réponse en cours.",
+        "interruptAll": "Interrompre et tout envoyer",
+        "interruptAllHint": "Arrête la réponse en cours et envoie les messages en file d’attente.",
         "switchesTo": "Passe à {{agent}}"
       },
       "thought": "A réfléchi",

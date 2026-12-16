@@ -24100,6 +24100,10 @@
         "tooLongToSave": "Kaydetmek için çok uzun. Kısaltın.",
         "tooLongToSaveQuoted": "Kaydetmek için çok uzun. Kısaltın veya alıntıyı kaldırın.",
         "sendAll": "Tümünü gönder",
+        "steerAll": "Tümünü yönlendir",
+        "steerAllHint": "Sıradaki mesajları mevcut yanıta ekler.",
+        "interruptAll": "Kes ve tümünü gönder",
+        "interruptAllHint": "Mevcut yanıtı durdurur ve sıradaki mesajları gönderir.",
         "switchesTo": "{{agent}} ajanına geçer"
       },
       "thought": "Düşündü",

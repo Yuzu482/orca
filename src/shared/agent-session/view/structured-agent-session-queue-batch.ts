@@ -15,12 +15,36 @@ import {
 } from '../requests/agent-session-queued-message-wire'
 import type { QueuedMessageCard } from './structured-agent-session-queued-cards'
 import { structuredAgentSessionDomainFingerprint } from '../lifecycle/operations/structured-agent-session-mutation'
+import { isStructuredAgentSessionCommandTurnId } from './structured-agent-session-command-turn-identity'
 
 export const QUEUE_BATCH_METHOD = 'agentSession.queuedMessagesSendAll'
 
+/** Send all while idle; while a turn runs, Steer all or Interrupt & send all as a row's Send now would. */
+export type QueueBatchMode = 'send' | 'steer' | 'interrupt'
+
 export type QueueBatchControl = {
   block: AgentSessionQueueBatchBlock | undefined
+  /** Absent reads as Send all. */
+  mode?: QueueBatchMode
   send: () => Promise<boolean>
+}
+
+/** The running ordinary turn a batch may join, on a host advertising `agent-session.queue-batch-live.v1`. */
+export type QueueBatchLive = { turnId: string; steerInterrupts: boolean }
+
+/** Only a real running turn is a target: never a command, nor the queue about to drain on its own. */
+export function queueBatchLive(
+  liveSupported: boolean,
+  turnId: string | null | undefined,
+  queueSendsNext: boolean,
+  steerInterrupts: boolean
+): QueueBatchLive | undefined {
+  return liveSupported &&
+    turnId &&
+    !queueSendsNext &&
+    !isStructuredAgentSessionCommandTurnId(turnId)
+    ? { turnId, steerInterrupts }
+    : undefined
 }
 
 /** A blocker update has the same card revision and does not invalidate card projections. */
@@ -45,13 +69,16 @@ export function queueBatchClientBlock(
   return clientBlocks.find((block) => state[block])
 }
 
+type QueueBatchOffer =
+  | { batch: AgentSessionQueueBatch; mode: QueueBatchMode; block?: never }
+  | { batch?: never; mode?: never; block: AgentSessionQueueBatchBlock }
+
 export function queueBatchOffer(
   messages: readonly AgentSessionQueuedMessage[] | null,
   cards: readonly QueuedMessageCard[],
-  clientBlock: AgentSessionQueueBatchBlock | undefined
-):
-  | { batch: AgentSessionQueueBatch; block?: never }
-  | { batch?: never; block: AgentSessionQueueBatchBlock } {
+  clientBlock: AgentSessionQueueBatchBlock | undefined,
+  live?: QueueBatchLive
+): QueueBatchOffer {
   const head = messages?.[0]
   const block = clientBlock ?? head?.batchBlock
   if (block) {
@@ -60,21 +87,64 @@ export function queueBatchOffer(
   if (!head?.batchRevision || cards.length < 2) {
     return { block: 'changed' }
   }
-  if (cards.some((card) => card.hold === 'sending')) {
-    return { block: 'working' }
+  let sending = false
+  let held = false
+  let command = false
+  let separate = false
+  let otherAgent = false
+  let interrupts = live?.steerInterrupts === true
+  const messageIds: string[] = []
+  for (const card of cards) {
+    sending ||= card.hold === 'sending'
+    held ||= card.hold === 'paused'
+    command ||= card.command === true
+    // Paired mobile (and an empty desktop chat) displays waiting mail as cards.
+    separate ||= Boolean(card.from)
+    otherAgent ||= card.targetsOtherAgent === true
+    // A Hermes card with an image cannot use its steer command, so the turn is interrupted.
+    interrupts ||= card.interruptsTurn === true
+    messageIds.push(card.messageId)
   }
-  if (cards.some((card) => card.hold === 'paused')) {
-    return { block: 'held' }
+  const reason = sending
+    ? 'working'
+    : held
+      ? 'held'
+      : command
+        ? 'command'
+        : separate
+          ? 'separate'
+          : live && otherAgent
+            ? 'settings'
+            : undefined
+  if (reason) {
+    return { block: reason }
   }
-  if (cards.some((card) => card.command)) {
-    return { block: 'command' }
-  }
-  // Paired mobile (and an empty desktop chat) displays waiting mail as cards.
-  if (cards.some((card) => card.from)) {
-    return { block: 'separate' }
+  if (!live) {
+    return { batch: { revision: head.batchRevision, messageIds }, mode: 'send' }
   }
   return {
-    batch: { revision: head.batchRevision, messageIds: cards.map(({ messageId }) => messageId) }
+    batch: { liveTurnId: live.turnId, revision: head.batchRevision, messageIds },
+    mode: interrupts ? 'interrupt' : 'steer'
+  }
+}
+
+/** Recomputes only when the cards, queue, blocker or live target change, never per streamed update. */
+export function createQueueBatchOffer() {
+  let last: { inputs: readonly unknown[]; offer: QueueBatchOffer } | null = null
+  return (
+    messages: readonly AgentSessionQueuedMessage[] | null,
+    cards: readonly QueuedMessageCard[],
+    clientBlock: AgentSessionQueueBatchBlock | undefined,
+    live?: QueueBatchLive
+  ): QueueBatchOffer => {
+    const inputs = [messages, cards, clientBlock, live?.turnId, live?.steerInterrupts]
+    const previous = last
+    if (previous && inputs.every((input, index) => input === previous.inputs[index])) {
+      return previous.offer
+    }
+    const offer = queueBatchOffer(messages, cards, clientBlock, live)
+    last = { inputs, offer }
+    return offer
   }
 }
 

@@ -22997,6 +22997,10 @@
         "tooLongToSave": "長すぎるため保存できません。短くしてください。",
         "tooLongToSaveQuoted": "長すぎるため保存できません。短くするか、引用を削除してください。",
         "sendAll": "すべて送信",
+        "steerAll": "すべて今すぐ送信",
+        "steerAllHint": "キュー内のメッセージを現在の返信に追加します。",
+        "interruptAll": "中断してすべて送信",
+        "interruptAllHint": "現在の返信を停止し、キュー内のメッセージを送信します。",
         "queuedCount_one": "{{count}} 件をキューに追加済み",
         "switchesTo": "{{agent}} に切り替わります"
       },

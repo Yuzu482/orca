@@ -4,6 +4,8 @@ import { nativeChatAppearanceStyle } from '../appearance/native-chat-appearance-
 import { NativeChatComposer } from '../composer/NativeChatComposer'
 import { NativeChatDock } from '../pane/dock/NativeChatDock'
 import type { QueueBatchControl } from '../../../../../shared/agent-session/view/structured-agent-session-queue-batch'
+import { NativeChatComposerTrayStack } from '../composer/tray/NativeChatComposerTrayStack'
+import { NativeChatComposerTabStrip } from '../composer/controls/NativeChatComposerTabStrip'
 import type { StructuredAgentSessionQueuedMessagesController } from './use-structured-agent-session-queued-messages'
 import { NativeChatQueuedMessageList } from './NativeChatQueuedMessageList'
 
@@ -16,11 +18,16 @@ const notes = [
 function Queue({
   count,
   paused,
-  block
+  block,
+  mode,
+  sibling
 }: {
   count: number
   paused?: boolean
   block?: QueueBatchControl['block']
+  mode?: QueueBatchControl['mode']
+  /** Another tray above the queue, to compare their top insets. */
+  sibling?: boolean
 }) {
   const [sent, setSent] = useState(false)
   const cards: StructuredAgentSessionQueuedMessagesController['cards'] = sent
@@ -51,12 +58,15 @@ function Queue({
     agentMail: [],
     agentMailEditable: () => false,
     mailLeads: false,
-    isWorking: block === 'working',
+    isWorking: block === 'working' || (mode !== undefined && mode !== 'send'),
+    ...(mode === 'interrupt' ? { steerInterrupts: true } : {}),
     stopping: false,
     ...(cards.length >= 2
       ? {
           sendAll: {
             block,
+            mode,
+            busy: false,
             send: async () => {
               setSent(true)
               return true
@@ -87,7 +97,14 @@ function Queue({
         )}
       </div>
       <NativeChatDock>
-        <NativeChatQueuedMessageList controller={queue} chatWorktreeId={null} />
+        <NativeChatComposerTrayStack>
+          {sibling ? (
+            <NativeChatComposerTabStrip>
+              <span className="flex h-6 items-center font-medium text-foreground">Goal</span>
+            </NativeChatComposerTabStrip>
+          ) : null}
+          <NativeChatQueuedMessageList controller={queue} chatWorktreeId={null} />
+        </NativeChatComposerTrayStack>
         <NativeChatComposer
           terminalTabId="send-all-fixture"
           paneKey="send-all-fixture"
@@ -120,4 +137,28 @@ export const sent = defineFixture({
     [...frame.querySelectorAll('button')]
       .find((button) => button.textContent === 'Send all')
       ?.click()
+})
+
+const fold = (frame: HTMLElement) =>
+  frame.querySelector<HTMLButtonElement>('button[aria-controls]')?.click()
+const steer = () => <Queue count={2} mode="steer" />
+const interrupt = () => <Queue count={2} mode="interrupt" />
+const olderHost = () => <Queue count={2} block="working" />
+
+export const idle575 = defineFixture({ width: 575, render: () => <Queue count={2} /> })
+export const idle288 = defineFixture({ width: 288, render: () => <Queue count={2} /> })
+export const steer575 = defineFixture({ width: 575, render: steer })
+export const steer320 = defineFixture({ width: 320, render: steer })
+export const steer288 = defineFixture({ width: 288, render: steer })
+export const interrupt575 = defineFixture({ width: 575, render: interrupt })
+export const interrupt320 = defineFixture({ width: 320, render: interrupt })
+export const interrupt288 = defineFixture({ width: 288, render: interrupt })
+export const olderHost575 = defineFixture({ width: 575, render: olderHost })
+export const olderHost288 = defineFixture({ width: 288, render: olderHost })
+export const olderHostFolded575 = defineFixture({ width: 575, render: olderHost, interact: fold })
+export const olderHostFolded320 = defineFixture({ width: 320, render: olderHost, interact: fold })
+export const olderHostFolded288 = defineFixture({ width: 288, render: olderHost, interact: fold })
+export const inset = defineFixture({
+  width: 575,
+  render: () => <Queue count={2} block="working" sibling />
 })
